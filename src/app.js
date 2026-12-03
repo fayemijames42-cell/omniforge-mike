@@ -207,7 +207,7 @@ for(const url of imagePreviewURLs)URL.revokeObjectURL(url);imagePreviewURLs.clea
  for(const m of messages){
  const node=document.createElement('article'),assistant=m.role==='assistant';
  node.className='message '+(assistant?'assistant':'user');
- const generated=['WORKERS AI','LIVE AI'].includes(m.engine);
+ const generated=['WORKERS AI','LIVE AI','ON-DEVICE AI'].includes(m.engine);
  const reference=['SAVED REFERENCE · NO AI','WIKIPEDIA RETRIEVAL · NO AI'].includes(m.engine);
  const detailsOnly=reference||generated;
  const copying=assistant?`<button class="copy-message" type="button" data-copy-id="${E(m.id||'')}" aria-label="Copy reply">Copy</button><button class="note-from-reply" type="button" data-save-note="${E(m.id||'')}" aria-label="Save reply as a note">Save note</button>${generated&&!/<html|<!doctype/i.test(m.text)?`<button class="note-from-reply" type="button" data-memory-id="${E(m.id||'')}" aria-label="Save reply as knowledge">Remember</button>`:''}`:'';
@@ -250,7 +250,7 @@ for(const url of imagePreviewURLs)URL.revokeObjectURL(url);imagePreviewURLs.clea
   if(m.uncitedSources){const note=document.createElement('p');note.textContent='Sources were retrieved but not cited in the answer. Check the linked references for claims that require verification.';details.append(note)}
   node.append(details);
  }
- const vector=m.role==='assistant'&&['WORKERS AI','LIVE AI'].includes(m.engine)?(m.svgMarkup?{svg:window.OMNI_VECTOR?.sanitize(m.svgMarkup),explanation:m.svgSummary||''}:m.text?.includes('<svg')?window.OMNI_VECTOR?.convertResponse(m.text):null):null;if(vector?.svg){const figure=document.createElement('figure');figure.className='vector-artifact';const caption=document.createElement('figcaption');caption.textContent='Vector illustration (SVG) · created from AI-generated code, not a raster image model';const img=document.createElement('img');img.src=window.OMNI_VECTOR.dataURI(vector.svg);img.alt='Generated vector illustration';img.loading='lazy';const button=document.createElement('button');button.type='button';button.textContent='↓ Save SVG';button.dataset.downloadSvg=m.id;figure.append(caption,img,button);node.querySelector('.body').textContent=vector.explanation||'MICHELLE created a vector illustration. This is an SVG drawing, not photorealistic image generation.';node.append(figure);
+ const vector=m.role==='assistant'&&['WORKERS AI','LIVE AI','ON-DEVICE AI'].includes(m.engine)?(m.svgMarkup?{svg:window.OMNI_VECTOR?.sanitize(m.svgMarkup),explanation:m.svgSummary||''}:m.text?.includes('<svg')?window.OMNI_VECTOR?.convertResponse(m.text):null):null;if(vector?.svg){const figure=document.createElement('figure');figure.className='vector-artifact';const caption=document.createElement('figcaption');caption.textContent='Vector illustration (SVG) · created from AI-generated code, not a raster image model';const img=document.createElement('img');img.src=window.OMNI_VECTOR.dataURI(vector.svg);img.alt='Generated vector illustration';img.loading='lazy';const button=document.createElement('button');button.type='button';button.textContent='↓ Save SVG';button.dataset.downloadSvg=m.id;figure.append(caption,img,button);node.querySelector('.body').textContent=vector.explanation||'MICHELLE created a vector illustration. This is an SVG drawing, not photorealistic image generation.';node.append(figure);
  const upgrade=document.createElement('button');upgrade.type='button';upgrade.className='image-upgrade';upgrade.dataset.upgradeImage=m.id;upgrade.textContent='Create real AI image instead';node.append(upgrade);
  }if(m.imageId&&m.role==='assistant'){
  const figure=document.createElement('figure');figure.className='real-image-artifact';
@@ -577,7 +577,7 @@ async function send(text){
  const quickTopic=!pendingImage&&route.action==='chat'&&!route.includeProject&&!attachedNotes&&
   !['write','code','create'].includes(project?.focus)&&window.OMNI_WIKIPEDIA?.definitionTopic(context.taskText(text));
  const inWebsiteWorkspace=project?.chatOnly===false;
- const automaticLookup=!!quickTopic&&!inWebsiteWorkspace&&!!!document.querySelector('meta[name="omniforge-local-runtime"][content="true"]');
+ const automaticLookup=!!quickTopic&&!inWebsiteWorkspace&&!document.querySelector('meta[name="omniforge-local-runtime"][content="true"]');
  const isLocalRuntime=!!document.querySelector('meta[name="omniforge-local-runtime"][content="true"]');
  const localMode=window.OMNI_OFFLINE_UI?.isOffline()||(navigator.onLine===false&&!isLocalRuntime);
  if(localMode)return canRetrieve||quickTopic?respondOffline(text):noReferenceForTask(text,route);
@@ -636,7 +636,7 @@ async function send(text){
   if(!cancelled){
    rememberProviderDelay('chat',e);
    if(canRetrieve&&(e?.status===429||e?.status>=500||e?.code==='REQUEST_TIMEOUT'||e?.name==='TypeError')){
-    if(await respondOffline(text,{existing:true,reason:'Cloud AI is unavailable. Showing saved information.',onlyIfFound:true,details:providerFailureDetails(e)}))return;
+    if(await respondOffline(text,{existing:true,reason:isLocalRuntime?'The on-device model is unavailable. Showing saved information.':'Cloud AI is unavailable. Showing saved information.',onlyIfFound:true,details:providerFailureDetails(e)}))return;
     message+='\n\nFor another public topic, try a focused question. Your saved projects and local tools are available.';
    }
   }
