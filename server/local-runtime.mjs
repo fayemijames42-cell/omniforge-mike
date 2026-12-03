@@ -49,9 +49,15 @@ export function createLocalHandler({publicDir=resolve('public'),model=process.en
     } catch {return {installed:false,available:false};}
   }
   async function bodyOf(req){
-    let buffer='';
-    for await(const chunk of req){buffer+=chunk.toString('utf8');if(Buffer.byteLength(buffer)>100000)throw Object.assign(Error('Request exceeds the local 100 KB limit.'),{status:413});}
-    try{return JSON.parse(buffer)}catch{throw Object.assign(Error('Invalid JSON.'),{status:400})}
+    const chunks=[];
+    let size=0;
+    for await(const chunk of req){
+      size+=chunk.length;
+      if(size>100000)throw Object.assign(Error('Request exceeds the local 100 KB limit.'),{status:413});
+      chunks.push(chunk);
+    }
+    try{return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks,size)))}
+    catch{throw Object.assign(Error('Invalid UTF-8 or JSON.'),{status:400})}
   }
   return async function handler(req,res){
     const pathname=new URL(req.url||'/', 'http://localhost').pathname;

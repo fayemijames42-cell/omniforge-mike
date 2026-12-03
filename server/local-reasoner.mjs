@@ -36,9 +36,8 @@ export async function answerWithReasoning({input,messages,infer}){
 export function calculateArithmetic(query){
  const exp=String(query||'').trim().slice(0,200).replace(/^(?:please\s+)?(?:calculate|compute|evaluate|what is|what's|find the value of)\s*/i,'').replace(/\?$/,'').trim();
  if(!exp||exp.length>90||!/^[0-9.\s()+*/^\-]+$/.test(exp)||!/[+\-*/^]/.test(exp))return null;
- const compact=exp.replace(/\s+/g,'');
- const tokens=compact.match(/(?:\d+(?:\.\d*)?|\.\d+)|[()+*/^\-]/g);
- if(!tokens||tokens.join('')!==compact||tokens.length>80)return null;
+ const tokens=exp.match(/(?:\d+(?:\.\d*)?|\.\d+)|[()+*/^\-]/g);
+ if(!tokens||tokens.join('')!==exp.replace(/\s+/g,'')||tokens.length>80)return null;
  let i=0;
  const take=ch=>tokens[i]===ch?(i++,true):false;
  const atom=()=>{if(take('(')){const v=expr();if(!take(')'))throw Error('Unclosed bracket');return v;}
@@ -51,6 +50,6 @@ export function calculateArithmetic(query){
  const expr=()=>{let v=term();while(tokens[i]==='+'||tokens[i]==='-'){
    const op=tokens[i++],r=term();v=op==='+'?v+r:v-r;}return v;};
  try{const n=expr();if(i!==tokens.length||!Number.isFinite(n)||Math.abs(n)>1e15)return null;
-   const round=Math.round(n);return {expression:exp,formatted:String(Math.abs(round-n)<1e-10?round:Number(n.toPrecision(12)))};
+   const round=Math.round(n);return {expression:exp,formatted:String(round!==0&&Math.abs(round-n)<1e-10?round:Number(n.toPrecision(12)))};
  }catch{return null;}
 }
