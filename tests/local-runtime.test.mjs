@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
+import {Readable} from 'node:stream';
 import {mkdtemp,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -120,4 +121,21 @@ test('Pro desktop model uses non-thinking Qwen inference without remote dependen
    assert.equal((await r.json()).reply,'A local Qwen response.');
    assert.equal(calls,1);
  }finally{await new Promise(resolve=>server.close(resolve));await rm(directory,{recursive:true,force:true})}
+});
+
+
+test('Local chat preserves UTF-8 characters split across request chunks', async () => {
+  const message = 'Explain ₦ and 😀';
+  const body = Buffer.from(JSON.stringify({message}));
+  const split = body.indexOf(Buffer.from('₦')) + 1;
+  const request = Object.assign(Readable.from([body.subarray(0,split),body.subarray(split)]), {
+    url:'/api/chat', method:'POST', headers:{}
+  });
+  let received;
+  const handler = createLocalHandler({ollamaFetch:async (_url,options) => {
+    received = JSON.parse(options.body).messages.at(-1).content;
+    return Response.json({message:{content:'Example reply.'}});
+  }});
+  await handler(request,{writeHead(){},end(){}});
+  assert.equal(received,message);
 });
