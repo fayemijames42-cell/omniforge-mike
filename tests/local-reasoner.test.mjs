@@ -11,6 +11,8 @@ test('Deterministic arithmetic respects precedence and never runs code',()=>{
  assert.equal(calculateArithmetic('Calculate -(2+3)^2').formatted,'-25');
  assert.equal(calculateArithmetic('Compute 2^3^2').formatted,'512');
  assert.equal(calculateArithmetic('Calculate 8/0'),null);
+ assert.equal(calculateArithmetic('Calculate 1 2 + 3'),null);
+ assert.equal(calculateArithmetic('Calculate 1 / 100000000000').formatted,'1e-11');
  assert.equal(calculateArithmetic('process.exit(0)'),null);
 });
 test('Simple task uses one local model call and careful mode never claims factual verification',async()=>{
