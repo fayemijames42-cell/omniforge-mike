@@ -33,6 +33,7 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -318,13 +319,22 @@ public final class MainActivity extends Activity {
         StringBuilder out=new StringBuilder();
         out.append("<|im_start|>system\nYou are MICHELLE, a private offline AI in OMNIFORGE by ADEN INC. Be helpful, clear and concise. Admit uncertainty. You have no internet access or external app control. Never invent actions, current data or sources.<|im_end|>\n");
         List<JSONObject> all=history.messages();
-        int first=Math.max(0,all.size()-5);
-        for(int i=first;i<all.size();i++){
-            JSONObject item=all.get(i);
-            if(i==all.size()-1)break;
+        List<JSONObject> completed=new ArrayList<>(4);
+        // Preserve up to two completed turns and exclude the current or abandoned prompts.
+        for(int i=all.size()-2;i>0&&completed.size()<4;i--){
+            JSONObject reply=all.get(i);
+            JSONObject question=all.get(i-1);
+            if("michelle".equals(reply.optString("role"))&&"user".equals(question.optString("role"))){
+                completed.add(0,reply);
+                completed.add(0,question);
+                i--;
+            }
+        }
+        for(JSONObject item:completed){
             String role="user".equals(item.optString("role"))?"user":"assistant";
-            String text=item.optString("text");if(text.length()>220)text=text.substring(0,220);
-            out.append("<|im_start|>").append(role).append('\n').append(text).append("<|im_end|>\n");
+            String text=item.optString("text");
+            out.append("<|im_start|>").append(role).append('\n')
+                    .append(text,0,Math.min(text.length(),220)).append("<|im_end|>\n");
         }
         out.append("<|im_start|>user\n").append(current).append("<|im_end|>\n<|im_start|>assistant\n");
         return out.toString();
