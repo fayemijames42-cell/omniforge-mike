@@ -88,3 +88,21 @@ test('hosted evidence enters the real request format and is never labeled fact-c
   const data=await res.json();assert.equal(data.sources[0].title,'Diode');assert.equal(data.reasoning.factChecked,false);assert.equal(data.quality.sourceUse.uncited,false);
  }finally{await new Promise(r=>server.close(r));await rm(dir,{recursive:true,force:true});}
 });
+
+test('benchmark cases contain 50 sequential turns and exact checks do not equate wrong answers',async()=>{
+ const {cases,exactCheck}=await import('../tools/web-benchmark-cases.mjs');
+ assert.equal(cases.length,50);
+ assert.deepEqual(cases.map(c=>c.id),Array.from({length:50},(_,i)=>i+1));
+ assert.equal(exactCheck('Cedar Kites.','Cedar Kites'),true);
+ assert.equal(exactCheck('Maple Kites','Cedar Kites'),false);
+ assert.equal(exactCheck('An answer'),null);
+ assert.ok(cases.some(c=>c.manualReview===undefined&&c.expected===undefined));
+});
+test('referential follow-ups retrieve older matching topic without importing unrelated chats',async()=>{
+ const context=vm.createContext({});
+ vm.runInContext(await readFile(new URL('../src/context.js',import.meta.url),'utf8'),context);
+ const history=[{role:'user',content:'Initial greeting.'},{role:'assistant',content:'Hello.'},{role:'user',content:'First unrelated topic.'},{role:'assistant',content:'Noted.'},{role:'user',content:'The fictional Maple Kites project uses recycled paper.'},{role:'assistant',content:'Recycled paper noted.'},...Array.from({length:40},(_,i)=>({role:i%2?'assistant':'user',content:'Unrelated geometry example '+i})),{role:'user',content:'Let us return to Maple Kites.'},{role:'assistant',content:'Okay, the project.'}];
+ const selected=context.OMNI_CONTEXT.selectWebHistory(history,'What material does it use?');
+ assert.ok(selected.some(x=>x.content.includes('uses recycled paper')));
+ assert.ok(selected.length<=28);
+});

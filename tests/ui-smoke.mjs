@@ -118,21 +118,26 @@ async function verifyLongHistoryAndOptionalModules(){
  }finally{await Promise.all([context.close(),restoredContext.close()])}
 }
 async function verifyRequestRecovery(){
- const context=await browser.newContext({viewport:{width:360,height:780}});
+ const context=await browser.newContext({viewport:{width:360,height:780},serviceWorkers:'block'});
+ const mobile=await context.newPage(),pageErrors=[];
+ mobile.on('pageerror',error=>pageErrors.push(error.message));
  try{
-  const mobile=await context.newPage();
   await mobile.addInitScript(()=>{
    const original=window.setTimeout;
-   window.setTimeout=(fn,ms,...args)=>original(fn,ms===110000?80:ms,...args);
+   window.setTimeout=(fn,ms,...args)=>original(fn,ms===110000?500:ms,...args);
    const fetcher=window.fetch;
    window.fetch=(url,options)=>{
-    if(url==='/api/chat'&&window.fixtureStall){window.fixtureStallObserved=true;return new Promise(()=>{});}
+    if(new URL(typeof url==='string'?url:url.url,location.href).pathname==='/api/chat'&&window.fixtureStall){window.fixtureStallObserved=true;return new Promise(()=>{});}
     return fetcher(url,options);
    };
   });
   await mobile.goto(address);
   await mobile.locator('#startupStatus').waitFor({state:'hidden'});
+  await mobile.waitForFunction(()=>!!window.OMNI_TEST&&!!window.MIKEE_POOL?.catalog());
+  await mobile.locator('#newProject').click();
+  await mobile.waitForFunction(()=>!!window.OMNI_TEST.getProject()?.id);
   await mobile.evaluate(()=>{window.fixtureStall=true});
+  await mobile.locator('#composerMode').selectOption('chat');
   await mobile.locator('#prompt').fill('Write code for a synthetic stalled request.');
   await mobile.locator('#sendBtn').click();
   await mobile.waitForFunction(()=>window.fixtureStallObserved===true);
@@ -144,14 +149,17 @@ async function verifyRequestRecovery(){
    calls++;
    return route.fulfill({status:429,contentType:'application/json',headers:{'Retry-After':'60'},body:'{"error":"Fixture quota limit"}'});
   });
-  await mobile.locator('#prompt').fill('Synthetic quota request.');
+  await mobile.locator('#prompt').fill('Write code for a synthetic quota request.');
   await mobile.locator('#sendBtn').click();
   await mobile.locator('#chatStream').getByText('Fixture quota limit').waitFor();
-  await mobile.locator('#prompt').fill('This draft must not use quota.');
+  await mobile.locator('#prompt').fill('Write code for this draft that must not use quota.');
   await mobile.locator('#sendBtn').click();
   await mobile.locator('#toast').getByText(/waiting for free capacity/).waitFor();
   assert.equal(calls,1);
-  assert.equal(await mobile.locator('#prompt').inputValue(),'This draft must not use quota.');
+  assert.equal(await mobile.locator('#prompt').inputValue(),'Write code for this draft that must not use quota.');
+ }catch(error){
+  console.error('Request recovery diagnostics',await mobile.evaluate(()=>({toast:document.querySelector('#toast')?.textContent,chat:document.querySelector('#chatStream')?.innerText?.slice(-1500),prompt:document.querySelector('#prompt')?.value,modelCatalog:!!window.MIKEE_POOL?.catalog(),project:!!window.OMNI_TEST?.getProject(),stallObserved:!!window.fixtureStallObserved,mode:document.querySelector('#composerMode')?.value,online:navigator.onLine})).catch(()=>null),pageErrors);
+  throw error;
  }finally{await context.close()}
 }
 async function verifyDailyReferences(){
