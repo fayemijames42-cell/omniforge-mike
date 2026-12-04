@@ -46,4 +46,5 @@ try{
  report.openEndedChecks=report.turns.filter(t=>t.manualReview).length;
  await writeFile(process.env.OMNIFORGE_BENCHMARK_OUTPUT||'web-benchmark-result.json',JSON.stringify(report,null,2)+'\n',{flag:'wx'});
  console.log(JSON.stringify({completed:report.completed,exactChecks:report.exactChecks,openEndedChecks:report.openEndedChecks}));
+ if(!report.completed)process.exitCode=1;
 }

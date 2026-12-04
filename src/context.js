@@ -68,7 +68,7 @@ function selectWebHistory(items,query){
  // A short referential follow-up often carries no subject terms of its own.
  // Expand only from the immediate conversation, never from other private chats.
  const referential=/\b(?:it|its|that|those|them|they|former|latter|previous|earlier)\b/i.test(String(query||''))||/^(?:why|how so|go on|continue|more|explain more)[?!. ]*$/i.test(String(query||''));
- const recentTopic=referential?tokens(entries.slice(-4).filter(m=>m.role==='user').map(m=>m.content).join(' ')):new Set();
+ const recentTopic=referential?tokens(entries.filter(m=>m.role==='user').at(-1)?.content||''):new Set();
  let chars=0;
  function add(m){if(!m||chosen.has(m.index)||chosen.size>=28||chars+m.content.length>32000)return;chosen.set(m.index,m);chars+=m.content.length;}
  // Always prioritize the newest conversation; old constraints are evidence,
