@@ -1,0 +1,79 @@
+name: Web real-model acceptance
+on:
+  push:
+    branches: [feature/web-first-private-runtime]
+    paths:
+      - 'tests/web-host-live-smoke.mjs'
+      - '.github/workflows/web-real-inference.yml'
+      - 'server/hosted-context.mjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: web-real-inference
+  cancel-in-progress: true
+jobs:
+  real-model:
+    if: github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      OLLAMA_HOST: 127.0.0.1:11434
+      OLLAMA_NO_CLOUD: '1'
+      OLLAMA_NUM_PARALLEL: '1'
+      OLLAMA_MAX_LOADED_MODELS: '1'
+      OMNIFORGE_WEB_MODEL: qwen2.5:7b
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+      - name: Download fixed official Ollama release and verify checksum
+        run: |
+          set -eu
+          curl --fail --location --retry 2 --max-time 300 -o "$RUNNER_TEMP/ollama.tar.zst" https://github.com/ollama/ollama/releases/download/v0.40.19/ollama-linux-amd64.tar.zst
+          printf '%s  %s\n' '8eb99f9dd91c82f4c51a2c891415bfbdf07bd43f627d82514c47dfd613d2070f' "$RUNNER_TEMP/ollama.tar.zst" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/ollama"
+          tar --zstd -xf "$RUNNER_TEMP/ollama.tar.zst" -C "$RUNNER_TEMP/ollama"
+      - name: Test actual web runtime with installed open model
+        run: |
+          set -eu
+          export PATH="$RUNNER_TEMP/ollama/bin:$PATH"
+          export OLLAMA_MODELS="$RUNNER_TEMP/models"
+          ollama serve >"$RUNNER_TEMP/ollama.log" 2>&1 &
+          engine=$!
+          trap 'kill "$engine" 2>/dev/null || true' EXIT
+          for n in $(seq 1 30); do
+            if curl --silent --fail http://127.0.0.1:11434/api/version; then break; fi
+            sleep 1
+          done
+          curl --fail http://127.0.0.1:11434/api/version
+          ollama pull "$OMNIFORGE_WEB_MODEL"
+          ollama list
+          node tests/web-host-live-smoke.mjs
+      - name: Run extended 50-turn benchmark after smoke gate passes
+        if: success()
+        run: |
+          set -eu
+          export PATH="$RUNNER_TEMP/ollama/bin:$PATH"
+          export OLLAMA_MODELS="$RUNNER_TEMP/models"
+          ollama serve >"$RUNNER_TEMP/ollama-benchmark.log" 2>&1 &
+          engine=$!
+          trap 'kill "$engine" 2>/dev/null || true' EXIT
+          for n in $(seq 1 30); do
+            if curl --silent --fail http://127.0.0.1:11434/api/version; then break; fi
+            sleep 1
+          done
+          curl --fail http://127.0.0.1:11434/api/version
+          npm run web:benchmark
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: web-real-model-smoke-result
+          path: |
+            web-host-smoke-result.json
+            web-benchmark-result.json
+          retention-days: 3
+          if-no-files-found: warn

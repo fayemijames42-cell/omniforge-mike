@@ -141,6 +141,12 @@
     if (catalog.localOnly) {
       const provider=catalog.providers?.[0];
       const ready=provider?.state==='ready';
+      if(catalog.hosted){
+        $('#poolSummary').textContent=ready?'Private host AI ready · '+(provider?.model||'host model'):'Host AI unavailable · contact the host operator.';
+        $('#ownerSetup').hidden=true;$('#ownerUnlock').hidden=true;$('#ownerLock').hidden=true;
+        $('#connectionList').textContent='Chat is processed on the OMNIFORGE host, not this phone. No Cloudflare or paid model API is configured. Conversations are saved in this browser.';
+        return;
+      }
       const desktop=!!document.querySelector('meta[name="omniforge-desktop-runtime"]');
       $('#poolSummary').textContent=ready
         ? 'On-device AI ready · '+(provider?.model||'local model')+' · no Cloudflare or paid API.'
