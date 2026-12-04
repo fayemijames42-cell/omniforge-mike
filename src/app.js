@@ -508,7 +508,7 @@ async function automaticReference(text,topic,canLookUp){
 }
 async function searchReferences(text,topic){
  if(!topic)throw Error('Enter a public topic for Wikipedia lookup.');
- if(window.OMNI_OFFLINE_UI?.isOffline()||navigator.onLine===false||!!document.querySelector('meta[name="omniforge-local-runtime"][content="true"]'))return respondOffline(text,{query:topic});
+ if(window.OMNI_OFFLINE_UI?.isOffline()||navigator.onLine===false||(!document.querySelector('meta[name="omniforge-hosted-runtime"]')&&!!document.querySelector('meta[name="omniforge-local-runtime"][content="true"]')))return respondOffline(text,{query:topic});
  if(!Pool)return respondOffline(text,{query:topic,reason:'Wikipedia lookup could not load.'});
  if(waitingForProvider('reference')){
   await respondOffline(text,{query:topic,reason:'Wikipedia is waiting before the next lookup. Showing saved information.',onlyIfFound:true});
@@ -596,7 +596,7 @@ async function send(text){
  try{
   const draft=conversationDraft();
   if(draft.chatOnly&&!draft.chatTitleSet){const name=autoChatTitle(text);if(name){draft.name=name;draft.chatTitleSet=true;draft.updatedAt=Date.now()}}
-  const history=window.OMNI_CONTEXT.selectHistory(draft.messages);
+  const history=document.querySelector('meta[name="omniforge-hosted-runtime"]')?window.OMNI_CONTEXT.selectWebHistory(draft.messages,text):window.OMNI_CONTEXT.selectHistory(draft.messages);
   const requestedProjectId=draft.id,requestedSnapshot=JSON.stringify(C.snapshot(draft));
   const currentHtml=(!draft.chatOnly&&route.includeWebsite)?C.renderSite(draft):'';
   const projectContext=route.includeProject?window.OMNI_CONTEXT.projectSummary(draft,C.renderSite(draft)):null;if(currentHtml.length>24000)throw Error('This website exceeds the current AI editing limit (24,000 characters). Export a backup; manual tools remain available.');
@@ -626,7 +626,7 @@ async function send(text){
   if(match){candidate=C.change(project,p=>{p.website.rawHtml=document.html;if(p.codeWorkspace)F.replaceDocument(p,document.html);p.chatOnly=false;}).project;answer='Website code received and saved on this device. Open Preview to inspect it, or export HTML. This has not published a live website.';}
   else if(allowsWebsite){answer=document.complete?'The AI returned website code that failed validation. Your previous website is unchanged. Ask for browser-only HTML, CSS and JavaScript.':'The AI returned incomplete HTML. Your previous website is unchanged. Ask for a shorter complete website.';}
 
-  const m=msg('assistant',answer,data.provider==='local-ollama'?'ON-DEVICE AI':(localEngine||'LIVE AI'));m.receipt={provider:data.provider,providerName:data.providerName,model:data.model,fallbackCount:data.fallbackCount,toolsUsed:data.orchestration?.toolsUsed,reasoning:data.reasoning,warnings:data.quality?.warnings};clearVision();m.aiContent=allowsWebsite?(match?'[Earlier website output; use the current project when editing.]':'[Website generation failed validation; the previous project was kept.]'):data.reply;if(match)m.artifactType='website';m.model=typeof data.model==='string'?data.model.slice(0,100):'';m.sources=Array.isArray(data.sources)?data.sources.slice(0,4):[];m.researchScope=data.research?.scope||'';m.retrievedAt=data.research?.retrievedAt||'';m.researchNote=typeof data.research?.note==='string'?data.research.note.slice(0,360):'';m.uncitedSources=data.quality?.sourceUse?.uncited===true;const vector=window.OMNI_VECTOR?.convertResponse(data.reply);if(vector&&!match){m.svgMarkup=vector.svg;m.svgSummary=vector.explanation.replace(/```(?:svg|xml)?/gi,'').trim();}candidate.messages.push(m);
+  const m=msg('assistant',answer,data.provider==='local-ollama'?'ON-DEVICE AI':data.provider==='host-ollama'?'HOSTED AI':(localEngine||'LIVE AI'));m.receipt={provider:data.provider,providerName:data.providerName,model:data.model,fallbackCount:data.fallbackCount,toolsUsed:data.orchestration?.toolsUsed,reasoning:data.reasoning,warnings:data.quality?.warnings};clearVision();m.aiContent=allowsWebsite?(match?'[Earlier website output; use the current project when editing.]':'[Website generation failed validation; the previous project was kept.]'):data.reply;if(match)m.artifactType='website';m.model=typeof data.model==='string'?data.model.slice(0,100):'';m.sources=Array.isArray(data.sources)?data.sources.slice(0,4):[];m.researchScope=data.research?.scope||'';m.retrievedAt=data.research?.retrievedAt||'';m.researchNote=typeof data.research?.note==='string'?data.research.note.slice(0,360):'';m.uncitedSources=data.quality?.sourceUse?.uncited===true;const vector=window.OMNI_VECTOR?.convertResponse(data.reply);if(vector&&!match){m.svgMarkup=vector.svg;m.svgSummary=vector.explanation.replace(/```(?:svg|xml)?/gi,'').trim();}candidate.messages.push(m);
   await C.saveProject(candidate);project=candidate;await refreshList();await showAll();if(match&&mobileLayout.matches)switchMobile('preview');
   }catch(e){
   aiState='AI REQUEST FAILED';
@@ -636,7 +636,7 @@ async function send(text){
   if(!cancelled){
    rememberProviderDelay('chat',e);
    if(canRetrieve&&(e?.status===429||e?.status>=500||e?.code==='REQUEST_TIMEOUT'||e?.name==='TypeError')){
-    if(await respondOffline(text,{existing:true,reason:isLocalRuntime?'The on-device model is unavailable. Showing saved information.':'Cloud AI is unavailable. Showing saved information.',onlyIfFound:true,details:providerFailureDetails(e)}))return;
+    if(await respondOffline(text,{existing:true,reason:document.querySelector('meta[name="omniforge-hosted-runtime"]')?'The host model is unavailable. Showing saved information.':isLocalRuntime?'The on-device model is unavailable. Showing saved information.':'Cloud AI is unavailable. Showing saved information.',onlyIfFound:true,details:providerFailureDetails(e)}))return;
     message+='\n\nFor another public topic, try a focused question. Your saved projects and local tools are available.';
    }
   }

@@ -58,6 +58,27 @@ function selectHistory(items){
  }
  return [...chosen.values()].sort((a,b)=>a.index-b.index).map(({role,content})=>({role,content}));
 }
+// Hosted inference can use a larger, bounded window. Preserve recent turns and
+// exact older evidence; do not invent memory summaries or pull other chats.
+function selectWebHistory(items,query){
+ const records=(Array.isArray(items)?items:[]).slice(-400).filter(m=>['user','assistant'].includes(m?.role)&&m.engine!=='ERROR'&&typeof raw(m)==='string'&&body(m).trim());
+ const entries=records.map((m,index)=>({index,role:m.role,content:m.artifactType==='website'||/<!doctype html|<html[\s>]/i.test(body(m))?'[Earlier website output; only the current request authorizes changes.]':body(m).slice(0,1800)}));
+ const tokens=s=>new Set((String(s).toLowerCase().match(/[\p{L}\p{N}]{4,}/gu)||[]).filter(w=>!['what','when','where','which','with','this','that','they','them','then','have','will','would','could','should','please','about','explain','again','make','give','from','your','their','there'].includes(w)));
+ const wanted=tokens(query), chosen=new Map();
+ let chars=0;
+ function add(m){if(!m||chosen.has(m.index)||chosen.size>=28||chars+m.content.length>32000)return;chosen.set(m.index,m);chars+=m.content.length;}
+ // Always prioritize the newest conversation; old constraints are evidence,
+ // never a substitute for a correction or a newer explicit instruction.
+ entries.slice(-12).forEach(add);
+ entries.filter(m=>m.role==='user').slice(0,2).forEach(add);
+ const ranked=entries.filter(m=>!chosen.has(m.index)).map(m=>({m,score:[...tokens(m.content)].filter(w=>wanted.has(w)).length})).filter(x=>x.score>0).sort((a,b)=>b.score-a.score||b.m.index-a.m.index);
+ for(const {m} of ranked){
+  add(m);
+  const neighbour=entries[m.index+(m.role==='user'?1:-1)];
+  if(neighbour&&neighbour.role!==m.role)add(neighbour);
+ }
+ return [...chosen.values()].sort((a,b)=>a.index-b.index).map(({role,content})=>({role,content}));
+}
 function websiteAction(message,hasWebsite=false,history){
  const text=taskText(message);
  // Match the requested object, not an action quoted or mentioned later in prose.
@@ -94,5 +115,5 @@ function websiteDocument(reply){
  }
  return {html,complete:!!html,valid:!!html&&!issues.length,issues};
 }
-root.OMNI_CONTEXT=Object.freeze({IDENTITY,taskText,programmingRequest,imagePrompt,composerImagePrompt,identityReply,websiteReference,websiteCheckRequest,projectRecallQuestion,projectRecallReply,projectSummary,websiteDocument,selectHistory,websiteAction});
+root.OMNI_CONTEXT=Object.freeze({IDENTITY,taskText,programmingRequest,imagePrompt,composerImagePrompt,identityReply,websiteReference,websiteCheckRequest,projectRecallQuestion,projectRecallReply,projectSummary,websiteDocument,selectHistory,selectWebHistory,websiteAction});
 })(typeof window!=='undefined'?window:globalThis);
