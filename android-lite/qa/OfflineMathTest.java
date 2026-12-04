@@ -14,6 +14,11 @@ public final class OfflineMathTest {
         expect("tell me how to code",null);
         expect("calculate process.exit(0)",null);
         expect("calculate (2 + 4",null);
-        System.out.println("PASS: 8 deterministic arithmetic safety and precedence checks");
+        expect("calculate 1 2 + 3",null);
+        expect("calculate 1. 2 + 3",null);
+        expect("calculate 1 / 100000000000","1 / 100000000000 = 1.00000000e-11");
+        expect("calculate 0 - 0","0 - 0 = 0");
+        expect("calculate 2 +\n3 * 4","2 +\n3 * 4 = 14");
+        System.out.println("PASS: 13 deterministic arithmetic checks");
     }
 }

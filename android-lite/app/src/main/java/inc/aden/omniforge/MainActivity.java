@@ -4,22 +4,18 @@ import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.content.Intent;
-import android.database.Cursor;
-import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Build;
 import android.os.StatFs;
-import android.provider.OpenableColumns;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.view.WindowManager;
-import android.view.inputmethod.InputMethodManager;
-import android.content.Context;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -27,16 +23,20 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.FileOutputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * OMNIFORGE Android Lite: designed for Android 10 and low-memory devices.
@@ -59,13 +59,19 @@ public final class MainActivity extends Activity {
     private ScrollView scroll;
     private EditText composer;
     private TextView status, modelInfo;
-    private Button send, importButton;
+    private Button send, importButton, clearButton;
     private LocalHistory history;
-    private final ExecutorService worker=Executors.newSingleThreadExecutor();
-    private final AtomicBoolean active=new AtomicBoolean(false);
-    private volatile boolean loaded=false;
-    private volatile boolean busy=false;
-    private final File model() {return new File(new File(getFilesDir(),"models"),"michelle.gguf");}
+    // Serialize operations on the process-wide native model across activity recreation.
+    private static final ExecutorService worker=Executors.newSingleThreadExecutor();
+    private enum Operation { IDLE, LOADING_MODEL, GENERATING, RESTORING_CHAT }
+    private Operation operation=Operation.IDLE;
+    private boolean loaded;
+    private boolean stopRequested;
+    private boolean checkingInstalledModel;
+    private Runnable pendingDocument;
+    private File modelDirectory(){return new File(getFilesDir(),"models");}
+    private File model(){return new File(modelDirectory(),"michelle.gguf");}
+    private File stagedModel(){return new File(modelDirectory(),"import.partial");}
 
     @Override public void onCreate(Bundle savedInstance){
         super.onCreate(savedInstance);
@@ -75,14 +81,9 @@ public final class MainActivity extends Activity {
         history=new LocalHistory(this);
         renderShell();
         rebuildHistory();
-        if(model().exists() && ModelBridge.supported()) {
-            updateStatus("Model file found. Loading local AI…");
-            worker.execute(this::loadModel);
-        } else if(!ModelBridge.supported()) {
-            updateStatus("Native AI unavailable on this Android architecture. Local notes and calculations still work.");
-        } else {
-            updateStatus("No local AI model installed. Import a GGUF file to enable offline chat.");
-        }
+        checkingInstalledModel=true;
+        setOperation(Operation.LOADING_MODEL,"Checking for an installed model…");
+        worker.execute(this::restoreInstalledModel);
     }
     private GradientDrawable background(int base,int stroke,int radius){
         GradientDrawable result=new GradientDrawable();
@@ -116,6 +117,14 @@ public final class MainActivity extends Activity {
     }
     private void renderShell(){
         root=column();root.setBackgroundColor(BACKGROUND);
+        if(Build.VERSION.SDK_INT>=35){
+            root.setOnApplyWindowInsetsListener((view,insets)->{
+                android.graphics.Insets padding=insets.getInsets(WindowInsets.Type.systemBars()
+                        |WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
+                view.setPadding(padding.left,padding.top,padding.right,padding.bottom);
+                return WindowInsets.CONSUMED;
+            });
+        }
         setContentView(root);
         ScrollView chrome=new ScrollView(this);chrome.setFillViewport(false);
         LinearLayout top=column();top.setPadding(dp(18),dp(20),dp(18),dp(4));
@@ -147,24 +156,25 @@ public final class MainActivity extends Activity {
         LinearLayout tools=row();
         importButton=button("＋ Import model",true);
         importButton.setOnClickListener(v->selectModel());
-        tools.addView(importButton,new LinearLayout.LayoutParams(0,dp(44),1));
+        tools.addView(importButton,new LinearLayout.LayoutParams(0,dp(48),1));
         Button noteButton=button("Notes",false);
         noteButton.setOnClickListener(v->openNotes());
-        tools.addView(noteButton,margins(0,dp(44),8,0,0,0));
+        tools.addView(noteButton,margins(ViewGroup.LayoutParams.WRAP_CONTENT,dp(48),8,0,0,0));
         Button export=button("Backup",false);
         export.setOnClickListener(v->showBackupOptions());
-        tools.addView(export,margins(0,dp(44),8,0,0,0));
-        top.addView(tools,margins(-1,dp(44),0,13,0,0));
+        tools.addView(export,margins(ViewGroup.LayoutParams.WRAP_CONTENT,dp(48),8,0,0,0));
+        top.addView(tools,margins(-1,dp(48),0,13,0,0));
 
         status=label("Checking local AI…",12,MUTED,false);
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         status.setPadding(dp(13),dp(10),dp(13),dp(10));
         status.setBackground(background(SURFACE,EDGE,12));
         top.addView(status,margins(-1,-2,0,12,0,11));
         LinearLayout section=row();
         section.addView(label("CONVERSATION",11,MUTED,true),new LinearLayout.LayoutParams(0,-2,1));
-        Button clear=button("Clear chat",false);
-        clear.setOnClickListener(v->confirmClear());
-        section.addView(clear);
+        clearButton=button("Clear chat",false);
+        clearButton.setOnClickListener(v->confirmClear());
+        section.addView(clearButton);
         top.addView(section,margins(-1,-2,1,0,1,7));
 
         scroll=new ScrollView(this);
@@ -185,19 +195,43 @@ public final class MainActivity extends Activity {
         composer.setPadding(dp(13),dp(8),dp(13),dp(8));
         composer.setBackground(background(SURFACE,EDGE,13));
         inputRow.addView(composer,new LinearLayout.LayoutParams(0,-2,1));
-        send=button("Send",true);send.setOnClickListener(v->sendMessage());
-        inputRow.addView(send,margins(0,dp(48),8,0,0,0));
+        send=button("Send",true);
+        send.setOnClickListener(v->{
+            if(operation==Operation.GENERATING)stopGeneration();
+            else sendMessage();
+        });
+        inputRow.addView(send,margins(ViewGroup.LayoutParams.WRAP_CONTENT,dp(48),8,0,0,0));
         bottom.addView(inputRow);
         TextView foot=label("OFFLINE · LOCAL STORAGE · NO CLOUD FEES",10,0xff8298b8,true);
         foot.setGravity(Gravity.CENTER);foot.setLetterSpacing(.12f);
         bottom.addView(foot,margins(-1,-2,0,10,0,0));
         root.addView(bottom);
     }
+    private void onUi(Runnable action){
+        runOnUiThread(()->{if(!isFinishing()&&!isDestroyed())action.run();});
+    }
     private void updateStatus(String message){
-        runOnUiThread(()->{
-            if(status!=null)status.setText(message);
-            if(modelInfo!=null)modelInfo.setText("Android "+Build.VERSION.RELEASE+" · "+android.os.Build.SUPPORTED_ABIS[0]+" · "+(loaded?"AI READY":"LOCAL TOOLS READY"));
+        onUi(()->{
+            status.setText(message);
+            modelInfo.setText("Android "+Build.VERSION.RELEASE+" · "+Build.SUPPORTED_ABIS[0]
+                    +" · "+(loaded?"AI READY":"LOCAL TOOLS READY"));
         });
+    }
+    private void setOperation(Operation next,String message){
+        operation=next;
+        boolean idle=next==Operation.IDLE;
+        send.setText(next==Operation.GENERATING?"Stop":"Send");
+        send.setEnabled(idle||next==Operation.GENERATING);
+        importButton.setEnabled(idle&&ModelBridge.supported());
+        clearButton.setEnabled(idle);
+        updateStatus(message);
+    }
+    private void stopGeneration(){
+        if(operation!=Operation.GENERATING||stopRequested)return;
+        stopRequested=true;
+        ModelBridge.nativeStop();
+        send.setEnabled(false);
+        updateStatus("Stopping local generation…");
     }
     private void bubble(String role,String text,String engine){
         LinearLayout line=column();
@@ -232,7 +266,7 @@ public final class MainActivity extends Activity {
     }
     private void sendMessage(){
         String text=composer.getText().toString().trim();
-        if(text.isEmpty()||busy)return;
+        if(text.isEmpty()||operation!=Operation.IDLE)return;
         if(text.length()>1800){updateStatus("Keep each message under 1,800 characters on this device.");return;}
         if(!history.add("user",text,"YOU")){updateStatus("Storage failed. Export your chat before continuing.");return;}
         composer.setText("");
@@ -252,37 +286,61 @@ public final class MainActivity extends Activity {
             updateStatus("Android has insufficient free RAM to start inference safely. Close other apps and try again.");
             return;
         }
-        busy=true;send.setText("Stop");
-        send.setOnClickListener(v->{ModelBridge.nativeStop();updateStatus("Stopping local generation…");});
-        updateStatus("MICHELLE is generating locally. The first reply can be slow on 2 GB RAM.");
         final String prompt=buildPrompt(text);
+        stopRequested=false;
+        ModelBridge.nativePrepareReply();
+        setOperation(Operation.GENERATING,"MICHELLE is generating locally. The first reply can be slow on 2 GB RAM.");
         worker.execute(()->{
             try {
                 String response=ModelBridge.nativeReply(prompt,128);
-                if(response==null||response.trim().isEmpty())throw new IllegalStateException("The model returned no answer.");
-                if(!history.add("michelle",response.trim(),"ON-DEVICE AI"))throw new IllegalStateException("Could not save the model response.");
-                runOnUiThread(()->{rebuildHistory();updateStatus("Generated locally. Verify important claims and calculations.");});
-            }catch(Throwable error){updateStatus("Local inference failed: "+String.valueOf(error.getMessage()));}
-            finally{runOnUiThread(()->{busy=false;send.setText("Send");send.setOnClickListener(v->sendMessage());});}
+                onUi(()->finishGeneration(response,null));
+            }catch(RuntimeException | LinkageError error){
+                onUi(()->finishGeneration(null,error));
+            }
         });
+    }
+    private void finishGeneration(String response,Throwable error){
+        String message;
+        if(stopRequested){
+            message="Generation stopped. Your message was kept.";
+        }else if(error!=null){
+            message="Local inference failed: "+error.getMessage();
+        }else if(response==null||response.trim().isEmpty()){
+            message="The local model returned no text. Try a shorter message.";
+        }else if(!history.add("michelle",response.trim(),"ON-DEVICE AI")){
+            message="Could not save the model response.";
+        }else{
+            rebuildHistory();
+            message="Generated locally. Verify important claims and calculations.";
+        }
+        setOperation(Operation.IDLE,message);
     }
     private String buildPrompt(String current){
         StringBuilder out=new StringBuilder();
         out.append("<|im_start|>system\nYou are MICHELLE, a private offline AI in OMNIFORGE by ADEN INC. Be helpful, clear and concise. Admit uncertainty. You have no internet access or external app control. Never invent actions, current data or sources.<|im_end|>\n");
         List<JSONObject> all=history.messages();
-        int first=Math.max(0,all.size()-5);
-        for(int i=first;i<all.size();i++){
-            JSONObject item=all.get(i);
-            if(i==all.size()-1)break;
+        List<JSONObject> completed=new ArrayList<>(4);
+        // Preserve up to two completed turns and exclude the current or abandoned prompts.
+        for(int i=all.size()-2;i>0&&completed.size()<4;i--){
+            JSONObject reply=all.get(i);
+            JSONObject question=all.get(i-1);
+            if("michelle".equals(reply.optString("role"))&&"user".equals(question.optString("role"))){
+                completed.add(0,reply);
+                completed.add(0,question);
+                i--;
+            }
+        }
+        for(JSONObject item:completed){
             String role="user".equals(item.optString("role"))?"user":"assistant";
-            String text=item.optString("text");if(text.length()>220)text=text.substring(0,220);
-            out.append("<|im_start|>").append(role).append('\n').append(text).append("<|im_end|>\n");
+            String text=item.optString("text");
+            out.append("<|im_start|>").append(role).append('\n')
+                    .append(text,0,Math.min(text.length(),220)).append("<|im_end|>\n");
         }
         out.append("<|im_start|>user\n").append(current).append("<|im_end|>\n<|im_start|>assistant\n");
         return out.toString();
     }
     private void selectModel(){
-        if(busy){updateStatus("Stop the current generation before importing another model.");return;}
+        if(operation!=Operation.IDLE||!ModelBridge.supported())return;
         new AlertDialog.Builder(this)
                 .setTitle("Offline language model")
                 .setMessage("Choose a trusted GGUF model file from your phone. For this 2 GB device, start with Qwen2.5 0.5B Instruct Q4_K_M. The 491 MB model needs at least about 650 MB available storage for import and temporary files. The model remains private; nothing is uploaded.")
@@ -304,62 +362,132 @@ public final class MainActivity extends Activity {
                 })
                 .setNegativeButton("Cancel",null).show();
     }
-    private void loadModel(){
-        if(!ModelBridge.supported()){updateStatus("This build does not contain a native AI engine for the device's architecture.");return;}
-        ActivityManager.MemoryInfo mi=new ActivityManager.MemoryInfo();
-        ((ActivityManager)getSystemService(ACTIVITY_SERVICE)).getMemoryInfo(mi);
-        if(mi.lowMemory){updateStatus("Android reports low memory. Free RAM before loading a model.");return;}
-        try {
-            loaded=ModelBridge.nativeLoad(model().getAbsolutePath());
-            updateStatus(loaded?"On-device model loaded. Ask MICHELLE a short question.":"The model did not load.");
-        }catch(Throwable error){loaded=false;updateStatus("Could not load model: "+error.getMessage());}
+    private void requireModelMemory(){
+        ActivityManager.MemoryInfo info=new ActivityManager.MemoryInfo();
+        ((ActivityManager)getSystemService(ACTIVITY_SERVICE)).getMemoryInfo(info);
+        if(info.lowMemory)throw new IllegalStateException("Android reports low memory. Close other apps and try again.");
+    }
+    private void loadModel(File file){
+        if(!ModelBridge.nativeLoad(file.getAbsolutePath()))
+            throw new IllegalStateException("The selected model could not be loaded.");
+    }
+    private void finishModel(boolean ready,String message){
+        onUi(()->{
+            loaded=ready;
+            // A file operation from a previous activity can finish during recreation.
+            history=new LocalHistory(this);
+            rebuildHistory();
+            setOperation(Operation.IDLE,message);
+            checkingInstalledModel=false;
+            Runnable deferred=pendingDocument;
+            pendingDocument=null;
+            if(deferred!=null)deferred.run();
+        });
+    }
+    private void restoreInstalledModel(){
+        if(!ModelBridge.supported()){
+            finishModel(false,"Native AI unavailable on this Android architecture. Notes and calculations still work.");
+            return;
+        }
+        File partial=stagedModel();
+        if(partial.exists())partial.delete();
+        if(!model().isFile()){
+            finishModel(false,"No local AI model installed. Import a GGUF file to enable offline chat.");
+            return;
+        }
+        try{
+            requireModelMemory();
+            updateStatus("Loading the installed model…");
+            loadModel(model());
+            finishModel(true,"On-device model loaded. Ask MICHELLE a short question.");
+        }catch(RuntimeException | LinkageError error){
+            finishModel(false,"Could not load model: "+error.getMessage());
+        }
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
         if(result!=RESULT_OK||data==null||data.getData()==null)return;
-        if(request==IMPORT_MODEL)importModel(data.getData());
-        if(request==EXPORT_HISTORY)writeExport(data.getData());
-        if(request==RESTORE_HISTORY)restoreHistory(data.getData());
+        Uri uri=data.getData();
+        if(checkingInstalledModel&&(request==IMPORT_MODEL||request==RESTORE_HISTORY)){
+            // A system picker can return while a recreated activity is still starting up.
+            pendingDocument=()->openDocumentResult(request,uri);
+        }else{
+            openDocumentResult(request,uri);
+        }
+    }
+    private void openDocumentResult(int request,Uri uri){
+        if(request==IMPORT_MODEL)importModel(uri);
+        if(request==EXPORT_HISTORY)writeExport(uri);
+        if(request==RESTORE_HISTORY)restoreHistory(uri);
     }
     private void importModel(Uri uri){
-        if(!active.compareAndSet(false,true)){updateStatus("Another file import is in progress.");return;}
-        updateStatus("Reading and verifying the selected GGUF file…");
+        if(!ModelBridge.supported()){
+            updateStatus("Native AI is unavailable on this Android architecture.");
+            return;
+        }
+        if(operation!=Operation.IDLE){
+            updateStatus("Wait for the current operation to finish before importing a model.");
+            return;
+        }
+        setOperation(Operation.LOADING_MODEL,"Reading and verifying the selected GGUF file…");
+        boolean previouslyLoaded=loaded;
         worker.execute(()->{
-            File directory=new File(getFilesDir(),"models");
-            File partial=new File(directory,"import.partial");
+            File installed=model();
+            File partial=stagedModel();
+            boolean replacementStarted=false;
             try {
-                if(!directory.exists()&&!directory.mkdirs())throw new IllegalStateException("Cannot create private model folder.");
-                StatFs stats=new StatFs(directory.getAbsolutePath());
-                long free=stats.getAvailableBytes();
-                if(free<560L*1024*1024)throw new IllegalStateException("Not enough free storage for the model and temporary files.");
-                try(InputStream in=getContentResolver().openInputStream(uri);
-                    OutputStream out=new FileOutputStream(partial)){
-                    if(in==null)throw new IllegalStateException("The selected file cannot be opened.");
-                    byte[] head=new byte[4];
-                    int offset=0;
-                    while(offset<4){int n=in.read(head,offset,4-offset);if(n<0)break;offset+=n;}
-                    if(offset!=4||head[0]!='G'||head[1]!='G'||head[2]!='U'||head[3]!='F')
-                        throw new IllegalArgumentException("Not a GGUF model file.");
-                    out.write(head);long length=4;
-                    byte[] buffer=new byte[65536];int got;
-                    while((got=in.read(buffer))>=0){
-                        if(got==0)continue;
-                        length+=got;
-                        if(length>900L*1024*1024)throw new IllegalArgumentException("This model is too large for Android Lite.");
-                        if(stats.getAvailableBytes()<125L*1024*1024)throw new IllegalStateException("Storage is almost full.");
-                        out.write(buffer,0,got);
+                copyModel(uri,partial);
+                requireModelMemory();
+                updateStatus("Checking whether the new model runs on this device…");
+                replacementStarted=true;
+                loadModel(partial);
+                Files.move(partial.toPath(),installed.toPath(),StandardCopyOption.ATOMIC_MOVE,
+                        StandardCopyOption.REPLACE_EXISTING);
+                finishModel(true,"On-device model installed and ready.");
+            }catch(Exception | LinkageError error){
+                boolean ready=previouslyLoaded;
+                if(replacementStarted){
+                    ModelBridge.nativeRelease();
+                    ready=false;
+                    if(previouslyLoaded&&installed.isFile()){
+                        try{
+                            requireModelMemory();
+                            loadModel(installed);
+                            ready=true;
+                        }catch(RuntimeException | LinkageError ignored){}
                     }
-                    if(length<10L*1024*1024)throw new IllegalArgumentException("Model file is incomplete.");
-                    out.flush();
                 }
-                if(ModelBridge.supported())ModelBridge.nativeRelease();
-                loaded=false;
-                Files.move(partial.toPath(),model().toPath(),StandardCopyOption.REPLACE_EXISTING);
-                updateStatus("Model imported. Loading local AI without internet…");
-                loadModel();
-            }catch(Throwable error){partial.delete();updateStatus("Model import failed: "+error.getMessage());}
-            finally{active.set(false);}
+                String recovery=ready?" The previous model is ready.":installed.isFile()?" The previous model file was kept.":"";
+                finishModel(ready,"Model import failed: "+error.getMessage()+recovery);
+            }finally{
+                if(partial.exists())partial.delete();
+            }
         });
+    }
+    private void copyModel(Uri uri,File partial) throws java.io.IOException{
+        File directory=modelDirectory();
+        if(!directory.isDirectory()&&!directory.mkdirs())throw new IllegalStateException("Cannot create private model folder.");
+        long free=new StatFs(directory.getAbsolutePath()).getAvailableBytes();
+        if(free<560L*1024*1024)throw new IllegalStateException("Not enough free storage for the model and temporary files.");
+        long storageLimit=free-125L*1024*1024;
+        try(InputStream in=getContentResolver().openInputStream(uri);
+            FileOutputStream out=new FileOutputStream(partial)){
+            if(in==null)throw new IllegalStateException("The selected file cannot be opened.");
+            if(in.read()!='G'||in.read()!='G'||in.read()!='U'||in.read()!='F')
+                throw new IllegalArgumentException("Not a GGUF model file.");
+            out.write(new byte[]{'G','G','U','F'});
+            long length=4;
+            byte[] buffer=new byte[65536];
+            int got;
+            while((got=in.read(buffer))>=0){
+                length+=got;
+                if(length>900L*1024*1024)throw new IllegalArgumentException("This model is too large for Android Lite.");
+                if(length>storageLimit)throw new IllegalStateException("Not enough free storage to import this model.");
+                out.write(buffer,0,got);
+            }
+            if(length<10L*1024*1024)throw new IllegalArgumentException("Model file is incomplete.");
+            out.getFD().sync();
+        }
     }
     private void showBackupOptions(){
         new AlertDialog.Builder(this).setTitle("Local conversation backup")
@@ -379,21 +507,31 @@ public final class MainActivity extends Activity {
                 .setNegativeButton("Cancel",null).show();
     }
     private void restoreHistory(Uri uri){
-        if(busy){updateStatus("Stop the current model response before restoring a backup.");return;}
+        if(operation!=Operation.IDLE){
+            updateStatus("Wait for the current operation to finish before restoring a backup.");
+            return;
+        }
+        setOperation(Operation.RESTORING_CHAT,"Validating and restoring the selected backup…");
         worker.execute(()->{
             try(InputStream in=getContentResolver().openInputStream(uri)){
                 if(in==null)throw new IllegalStateException("Cannot open the selected backup.");
-                java.io.ByteArrayOutputStream buffer=new java.io.ByteArrayOutputStream();
+                ByteArrayOutputStream buffer=new ByteArrayOutputStream();
                 byte[] chunk=new byte[8192];int count;
                 while((count=in.read(chunk))>=0){
                     if(count==0)continue;
-                    if(buffer.size()+count>1100000)throw new IllegalStateException("Backup is larger than the 1 MB safety limit.");
+                    if(buffer.size()+count>LocalHistory.MAX_BACKUP_BYTES)throw new IllegalStateException("Backup is larger than the 3 MB limit.");
                     buffer.write(chunk,0,count);
                 }
-                int restored=history.importJSON(new String(buffer.toByteArray(),java.nio.charset.StandardCharsets.UTF_8));
-                runOnUiThread(()->rebuildHistory());
-                updateStatus("Restored "+restored+" chat messages from your local backup.");
-            }catch(Exception error){updateStatus("Backup restore failed; existing chat was kept: "+error.getMessage());}
+                String json=StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+                        .decode(ByteBuffer.wrap(buffer.toByteArray())).toString();
+                int restored=history.importJSON(json);
+                onUi(()->{
+                    rebuildHistory();
+                    setOperation(Operation.IDLE,"Restored "+restored+" chat messages from your local backup.");
+                });
+            }catch(Exception error){
+                onUi(()->setOperation(Operation.IDLE,"Backup restore failed; existing chat was kept: "+error.getMessage()));
+            }
         });
     }
     private void exportHistory(){
@@ -406,7 +544,7 @@ public final class MainActivity extends Activity {
         worker.execute(()->{
             try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
                 if(out==null)throw new IllegalStateException("Cannot write to the selected location.");
-                out.write(history.exportJSON().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                out.write(history.exportJSON().getBytes(StandardCharsets.UTF_8));
                 out.flush();updateStatus("Conversation exported to your chosen file.");
             }catch(Exception error){updateStatus("Export failed: "+error.getMessage());}
         });
@@ -425,6 +563,7 @@ public final class MainActivity extends Activity {
                 .setNegativeButton("Cancel",null).show();
     }
     private void confirmClear(){
+        if(operation!=Operation.IDLE)return;
         new AlertDialog.Builder(this).setTitle("Clear conversation?")
                 .setMessage("This removes the saved local chat history. Export it first if you want to keep a copy.")
                 .setPositiveButton("Clear",(d,w)->{
@@ -433,11 +572,10 @@ public final class MainActivity extends Activity {
                 })
                 .setNegativeButton("Cancel",null).show();
     }
-    @Override protected void onStop(){super.onStop();if(busy&&ModelBridge.supported())ModelBridge.nativeStop();}
+    @Override protected void onStop(){super.onStop();stopGeneration();}
     @Override protected void onDestroy(){
-        if(ModelBridge.supported())ModelBridge.nativeStop();
+        stopGeneration();
         worker.execute(()->{if(ModelBridge.supported())ModelBridge.nativeRelease();});
-        worker.shutdown();
         super.onDestroy();
     }
 }

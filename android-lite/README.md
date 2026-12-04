@@ -7,7 +7,7 @@ Native Android 10+ (API 29) for low-memory phones, starting with the TECNO Spark
 - Native dark UI, conversations, private notes, model status, GGUF model import, validated JSON conversation export and restore, and confirmed chat deletion.
 - Private saved chats and a deterministic offline arithmetic parser, without any fake AI answers or arbitrary code execution.
 - llama.cpp JNI local inference using a pinned upstream source revision, one CPU model at a time, 1,024-token context, two threads, and a 128-token generation limit.
-- Model imported through Android's trusted system document picker. File magic/size/free-storage checks and background loading. Clear errors if memory or the engine is unavailable.
+- GGUF import through Android’s system document picker. The app loads and checks a replacement before exchanging the installed file. If validation fails, the previous model file stays available.
 - No Cloudflare, no cloud inference API, no subscriptions, no internet permission, and no account sync.
 
 ## Device compatibility
@@ -31,6 +31,23 @@ Using JDK 17, Android SDK 35, NDK 27.2.12479018, CMake 3.22.1 and Gradle 8.11.1:
 3. Obtain the generated debug APK from android-lite/app/build/outputs/apk/debug/app-debug.apk.
 
 The GitHub Actions workflow builds the app, tests the arithmetic parser, checks the presence of native model libraries for **both ARM architectures**, records SHA-256 and attaches a downloadable debug APK artifact if successful. The default APK is a *debug*, not a production-signed release.
+
+## Run the native smoke test on Linux
+
+With the pinned llama.cpp source, a JDK, CMake, and a local copy of the Qwen2.5 GGUF, run these commands from the repository root:
+
+```sh
+cmake -S android-lite/app/src/main/cpp -B /tmp/omni-native \
+  -DCMAKE_BUILD_TYPE=Release -DLLAMA_BUILD_TOOLS=OFF
+cmake --build /tmp/omni-native --target michelle --parallel
+javac -d /tmp/omni-native/classes \
+  android-lite/app/src/main/java/inc/aden/omniforge/ModelBridge.java \
+  android-lite/qa/ModelBridgeSmokeTest.java
+java -Xcheck:jni -Djava.library.path=/tmp/omni-native -cp /tmp/omni-native/classes \
+  inc.aden.omniforge.ModelBridgeSmokeTest /absolute/path/to/qwen.gguf
+```
+
+This exercises the same JNI bridge with real weights, including cancelled generations and multilingual text. Actual phone performance still requires a device test.
 
 ## Known limitations
 
