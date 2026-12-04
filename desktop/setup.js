@@ -2,12 +2,18 @@
  'use strict';
  const api=window.omniforgeDesktop;
  const $=id=>document.getElementById(id);
- let status=null,chosen='';
+ let status=null,chosen='',busy=false;
  const say=(message,error=false)=>{
   $('message').textContent=message;
   $('message').classList.toggle('error',error);
  };
- function showStatus(data){
+ function setBusy(value){
+  busy=value;
+  for(const card of $('modelCards').children)card.disabled=busy;
+  $('install').disabled=busy||!status?.engineAvailable||status.installed.includes(chosen);
+  $('open').disabled=busy||!status;
+ }
+ function showStatus(data,announce=true){
   status=data;
   const r=data.tiers.find(t=>t.id===data.recommended);
   $('machine').textContent='This device: '+data.ramGB+' GB RAM · '+data.freeGB+' GB available disk · '+data.platform+'/'+data.arch+' · local engine '+(data.engineAvailable?'ready':'not found');
@@ -26,13 +32,14 @@
    const installed=document.createElement('em');
    installed.textContent=data.installed.includes(tier.model)?'Installed ✓':tier.ramGB>data.ramGB?'May not run well on this device':'Not installed';
    card.append(title,details,note,installed);
-   card.onclick=()=>{chosen=tier.model;showStatus(data)};
+   card.onclick=()=>{if(!busy){chosen=tier.model;showStatus(data)}};
    $('modelCards').append(card);
   });
   const isInstalled=data.installed.includes(chosen);
-  $('install').disabled=!data.engineAvailable||isInstalled;
+  setBusy(busy);
   $('install').textContent=isInstalled?'Model installed':'Download selected AI model';
   $('open').textContent=isInstalled?'Open MICHELLE (offline ready)':'Open OMNIFORGE without AI';
+  if(!announce)return;
   if(!data.engineAvailable)say('The local Ollama engine was not found. Use the Windows installer that bundles Ollama, or install Ollama separately. Offline notes and other tools can still open.',true);
   else if(isInstalled)say('Your selected AI model is installed. You can disconnect from the internet and use MICHELLE.');
   else say('A one-time online model download is needed. After installation, chat runs locally on your device.');
@@ -44,19 +51,23 @@
  if(!api){say('This page must be opened inside the OMNIFORGE desktop application.',true);return;}
  api.onProgress(value=>{$('progress').textContent=value});
  $('install').onclick=async()=>{
-  if(!chosen)return;
-  $('install').disabled=true;$('open').disabled=true;
+  if(!chosen||$('install').disabled)return;
+  setBusy(true);
   $('progress').textContent='Preparing model download…';
-  try{say(await api.install(chosen));await refresh()}
-  catch(error){say(error.message||'Could not download model.',true)}
-  finally{$('open').disabled=false; if(status)showStatus(status)}
+  try{
+   const message=await api.install(chosen);
+   try{showStatus(await api.status(),false);say(message)}
+   catch(error){say(message+' Could not refresh model status: '+error.message,true)}
+  }catch(error){say(error.message||'Could not download model.',true)}
+  finally{$('progress').textContent='';setBusy(false)}
  };
  $('open').onclick=async()=>{
-  if(!chosen)return;
-  $('open').disabled=true;
+  if(!chosen||$('open').disabled)return;
+  setBusy(true);
   try{await api.start(chosen)}
   catch(error){say('Could not open OMNIFORGE: '+error.message,true)}
-  finally{$('open').disabled=false}
+  finally{setBusy(false)}
  };
+ setBusy(false);
  refresh();
 })();
