@@ -104,15 +104,15 @@ async function downloadModel(model){
  const tier=getTier(model);
  if(!tier)throw Error('Select a model from the approved list.');
  if(installing)throw Error('A model is already downloading.');
- if(!await ensureEngine())throw Error('The local AI engine is unavailable. Use a Windows package containing Ollama, or install Ollama from its official website.');
- const info=await deviceStatus();
- if(info.installed.some(v=>v===model||v.startsWith(model+'-')))return 'Model is already installed.';
- if(!canDownload(model,info.freeGB*1073741824))throw Error('Not enough free disk space for this model and its working files.');
- const executable=findEngine();
- if(!executable)throw Error('Ollama is running, but its command-line installer was not found on this computer.');
  installing=true;
- sendProgress('Downloading '+model+' from the model registry. Internet is needed once.');
  try{
+  const info=await deviceStatus();
+  if(!info.engineAvailable)throw Error('The local AI engine is unavailable. Use a Windows package containing Ollama, or install Ollama from its official website.');
+  if(info.installed.includes(model))return 'Model is already installed.';
+  if(!canDownload(model,info.freeGB*1073741824))throw Error('Not enough free disk space for this model and its working files.');
+  const executable=findEngine();
+  if(!executable)throw Error('Ollama is running, but its command-line installer was not found on this computer.');
+  sendProgress('Downloading '+model+' from the model registry. Internet is needed once.');
   await new Promise((resolve,reject)=>{
    const child=spawn(executable,['pull',model],{env:engineEnvironment(),windowsHide:true,stdio:['ignore','pipe','pipe']});
    let trailing='';
