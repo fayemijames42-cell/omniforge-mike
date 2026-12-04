@@ -162,3 +162,20 @@ test('disconnect during public reference lookup prevents hosted inference',async
   await new Promise(resolve=>server.close(resolve));
  }
 });
+
+test('hosted recall retrieves older evidence for short topic names', async () => {
+ const context = vm.createContext({});
+ vm.runInContext(await readFile(new URL('../src/context.js', import.meta.url), 'utf8'), context);
+ const evidence = 'The pH reading was 6.8 before the trial.';
+ const history = [
+  {role: 'user', content: 'Open the lab notebook.'},
+  {role: 'user', content: 'Use metric units.'},
+  {role: 'user', content: evidence},
+  ...Array.from({length: 40}, (_, i) => ({
+   role: i % 2 ? 'assistant' : 'user', content: 'Discuss sample storage ' + i
+  }))
+ ];
+ const selected = context.OMNI_CONTEXT.selectWebHistory(history, 'What about pH?');
+ assert.ok(selected.some(turn => turn.content === evidence));
+ assert.ok(selected.length <= 28);
+});
