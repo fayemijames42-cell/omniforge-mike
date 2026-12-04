@@ -84,6 +84,7 @@ public final class MainActivity extends Activity {
         checkingInstalledModel=true;
         setOperation(Operation.LOADING_MODEL,"Checking for an installed model…");
         worker.execute(this::restoreInstalledModel);
+        ResearchJob.schedule(this);
     }
     private GradientDrawable background(int base,int stroke,int radius){
         GradientDrawable result=new GradientDrawable();
@@ -140,7 +141,9 @@ public final class MainActivity extends Activity {
         TextView maker=label("MICHELLE  ·  ADEN INC.",10,MUTED,true);maker.setLetterSpacing(.08f);
         identity.addView(maker,margins(-1,-2,0,4,0,0));
         head.addView(identity,new LinearLayout.LayoutParams(0,-2,1));
-        TextView privacy=label("ON DEVICE",10,MINT,true);head.addView(privacy);
+        Button research=button("Research",false);
+        research.setOnClickListener(v->showResearchSettings());
+        head.addView(research);
         top.addView(head);
 
         LinearLayout hero=column();
@@ -271,11 +274,13 @@ public final class MainActivity extends Activity {
         if(!history.add("user",text,"YOU")){updateStatus("Storage failed. Export your chat before continuing.");return;}
         composer.setText("");
         rebuildHistory();
+        ResearchJob.schedule(this);
         String arithmetic=OfflineMath.solve(text);
         if(arithmetic!=null){
             if(!history.add("michelle",arithmetic,"OFFLINE CALCULATOR"))updateStatus("Could not save calculation.");
             rebuildHistory();return;
         }
+        if(answerFromResearch(text))return;
         if(!loaded){
             updateStatus("A local language model is not loaded. Choose 'Import model' to enable real AI conversations.");
             return;
@@ -299,6 +304,54 @@ public final class MainActivity extends Activity {
             }
         });
     }
+    private void showResearchSettings(){
+        ResearchStore store=new ResearchStore(this);
+        boolean enabled=store.enabled();
+        new AlertDialog.Builder(this).setTitle("Background research")
+                .setMessage((enabled?"Background research is on.":"Background research is off.")
+                        +" Michelle can silently prepare for likely follow-ups based on recent chats. "
+                        +"It checks supported public topics using Wikipedia and NASA JPL. Wikipedia receives "
+                        +"only public article titles. Chats stay here. Michelle responds when you ask.")
+                .setPositiveButton(enabled?"Turn off":"Turn on",(dialog,which)->{
+                    if(!store.setEnabled(!enabled)){
+                        updateStatus("Could not save the research setting.");
+                        return;
+                    }
+                    if(enabled)ResearchJob.cancel(this);
+                    else ResearchJob.schedule(this);
+                    updateStatus(enabled?"Background research turned off.":"Background research turned on.");
+                })
+                .setNegativeButton("Close",null).show();
+    }
+
+    private boolean answerFromResearch(String question){
+        ResearchStore store=new ResearchStore(this);
+        if(!store.enabled())return false;
+        List<JSONObject> messages=history.messages();
+        String previous="";
+        for(int i=messages.size()-2;i>=0;i--){
+            JSONObject message=messages.get(i);
+            if("user".equals(message.optString("role"))){
+                previous=message.optString("text");
+                break;
+            }
+        }
+        String title=ResearchTopics.lookup(question,previous);
+        ResearchStore.Record found=title==null?null:store.read(title);
+        String answer;
+        if(found!=null){
+            answer=ResearchTopics.describe(title,found.extract,found.checked,System.currentTimeMillis());
+        }else if(ResearchTopics.timely(question)){
+            answer="I don’t have a matching, dated source for that update. "
+                    +"I can only verify current information covered by the sources I’ve checked.";
+        }else{
+            return false;
+        }
+        if(!history.add("michelle",answer,"SAVED RESEARCH"))updateStatus("Could not save this response.");
+        rebuildHistory();
+        return true;
+    }
+
     private void finishGeneration(String response,Throwable error){
         String message;
         if(stopRequested){
@@ -525,6 +578,8 @@ public final class MainActivity extends Activity {
                 String json=StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
                         .decode(ByteBuffer.wrap(buffer.toByteArray())).toString();
                 int restored=history.importJSON(json);
+                new ResearchStore(this).clear();
+                ResearchJob.schedule(this);
                 onUi(()->{
                     rebuildHistory();
                     setOperation(Operation.IDLE,"Restored "+restored+" chat messages from your local backup.");
@@ -567,7 +622,11 @@ public final class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Clear conversation?")
                 .setMessage("This removes the saved local chat history. Export it first if you want to keep a copy.")
                 .setPositiveButton("Clear",(d,w)->{
-                    if(history.clear()){rebuildHistory();updateStatus("Conversation cleared. Notes and model file were kept.");}
+                    if(history.clear()){
+                        new ResearchStore(this).clear();
+                        rebuildHistory();
+                        updateStatus("Conversation and saved research cleared.");
+                    }
                     else updateStatus("Could not clear saved history.");
                 })
                 .setNegativeButton("Cancel",null).show();
