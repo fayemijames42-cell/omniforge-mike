@@ -18,3 +18,7 @@ desktop/engine/**
 !desktop/engine/README.md
 desktop/offline-models/**
 !desktop/offline-models/README.md
+
+# Local real-model benchmark results
+web-benchmark-result.json
+web-host-smoke-result.json

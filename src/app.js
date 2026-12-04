@@ -618,13 +618,13 @@ async function send(text){
   aiState='MICHELLE REPLIED';
   // Both the requested action and the returned artifact must authorize a save.
   const allowsWebsite=['website-create','website-edit'].includes(route.action)&&data.artifact?.type==='website';
-  const document=window.OMNI_CONTEXT.websiteDocument(data.reply);
-  const match=allowsWebsite&&document.valid&&data.artifact.valid!==false;
+  const websiteResult=window.OMNI_CONTEXT.websiteDocument(data.reply);
+  const match=allowsWebsite&&websiteResult.valid&&data.artifact.valid!==false;
   if(project?.id!==requestedProjectId)throw Error('The active conversation changed. The returned response was not applied to a different project.');
   if(match&&JSON.stringify(C.snapshot(project))!==requestedSnapshot)throw Error('This website changed while the AI was responding. The proposed edit was not saved over your newer work. Retry using the current website.');
   let answer=data.reply,candidate=C.clone(project);
-  if(match){candidate=C.change(project,p=>{p.website.rawHtml=document.html;if(p.codeWorkspace)F.replaceDocument(p,document.html);p.chatOnly=false;}).project;answer='Website code received and saved on this device. Open Preview to inspect it, or export HTML. This has not published a live website.';}
-  else if(allowsWebsite){answer=document.complete?'The AI returned website code that failed validation. Your previous website is unchanged. Ask for browser-only HTML, CSS and JavaScript.':'The AI returned incomplete HTML. Your previous website is unchanged. Ask for a shorter complete website.';}
+  if(match){candidate=C.change(project,p=>{p.website.rawHtml=websiteResult.html;if(p.codeWorkspace)F.replaceDocument(p,websiteResult.html);p.chatOnly=false;}).project;answer='Website code received and saved on this device. Open Preview to inspect it, or export HTML. This has not published a live website.';}
+  else if(allowsWebsite){answer=websiteResult.complete?'The AI returned website code that failed validation. Your previous website is unchanged. Ask for browser-only HTML, CSS and JavaScript.':'The AI returned incomplete HTML. Your previous website is unchanged. Ask for a shorter complete website.';}
 
   const m=msg('assistant',answer,data.provider==='local-ollama'?'ON-DEVICE AI':data.provider==='host-ollama'?'HOSTED AI':(localEngine||'LIVE AI'));m.receipt={provider:data.provider,providerName:data.providerName,model:data.model,fallbackCount:data.fallbackCount,toolsUsed:data.orchestration?.toolsUsed,reasoning:data.reasoning,warnings:data.quality?.warnings};clearVision();m.aiContent=allowsWebsite?(match?'[Earlier website output; use the current project when editing.]':'[Website generation failed validation; the previous project was kept.]'):data.reply;if(match)m.artifactType='website';m.model=typeof data.model==='string'?data.model.slice(0,100):'';m.sources=Array.isArray(data.sources)?data.sources.slice(0,4):[];m.researchScope=data.research?.scope||'';m.retrievedAt=data.research?.retrievedAt||'';m.researchNote=typeof data.research?.note==='string'?data.research.note.slice(0,360):'';m.uncitedSources=data.quality?.sourceUse?.uncited===true;const vector=window.OMNI_VECTOR?.convertResponse(data.reply);if(vector&&!match){m.svgMarkup=vector.svg;m.svgSummary=vector.explanation.replace(/```(?:svg|xml)?/gi,'').trim();}candidate.messages.push(m);
   await C.saveProject(candidate);project=candidate;await refreshList();await showAll();if(match&&mobileLayout.matches)switchMobile('preview');
