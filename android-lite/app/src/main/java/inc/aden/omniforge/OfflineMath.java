@@ -7,23 +7,27 @@ import java.util.regex.Pattern;
 public final class OfflineMath {
     private OfflineMath(){}
     private static final Pattern ALLOWED=Pattern.compile("[0-9.()+\\-*/^\\s]{1,100}");
+    private static final Pattern OPERATOR=Pattern.compile("[+*/^\\-]");
     public static String solve(String message) {
         if(message==null)return null;
         String expr=message.trim().replaceFirst("(?i)^(please\\s+)?(calculate|compute|evaluate|what is|what's)\\s*","").replaceFirst("\\?$","").trim();
-        if(!ALLOWED.matcher(expr).matches() || !expr.matches(".*[+*/^\\-].*"))return null;
+        if(!ALLOWED.matcher(expr).matches() || !OPERATOR.matcher(expr).find())return null;
         try {
-            Parser parser=new Parser(expr.replaceAll("\\s+",""));
+            Parser parser=new Parser(expr);
             double n=parser.expression();
-            if(parser.i!=parser.s.length() || !Double.isFinite(n) || Math.abs(n)>1e12)return null;
-            String answer=Math.abs(n-Math.rint(n))<1e-9 ? Long.toString(Math.round(n)) :
-                    String.format(Locale.US,"%.9g",n);
+            if(!parser.atEnd() || !Double.isFinite(n) || Math.abs(n)>1e12)return null;
+            long rounded=Math.round(n);
+            String answer=n==0||(rounded!=0&&Math.abs(n-rounded)<1e-9) ?
+                    Long.toString(rounded) : String.format(Locale.US,"%.9g",n);
             return expr+" = "+answer;
         }catch(RuntimeException ignored){return null;}
     }
     static final class Parser {
         final String s;int i=0;
         Parser(String input){s=input;}
-        boolean take(char c){if(i<s.length()&&s.charAt(i)==c){i++;return true;}return false;}
+        void skipSpace(){while(i<s.length()&&Character.isWhitespace(s.charAt(i)))i++;}
+        boolean atEnd(){skipSpace();return i==s.length();}
+        boolean take(char c){skipSpace();if(i<s.length()&&s.charAt(i)==c){i++;return true;}return false;}
         double expression(){
             double v=term();
             while(true){if(take('+'))v+=term();else if(take('-'))v-=term();else return v;}
