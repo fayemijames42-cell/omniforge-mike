@@ -8,7 +8,7 @@ Native Android 10+ (API 29) for low-memory phones, starting with the TECNO Spark
 - Private saved chats and a deterministic offline arithmetic parser, without any fake AI answers or arbitrary code execution.
 - llama.cpp JNI local inference using a pinned upstream source revision, one CPU model at a time, 1,024-token context, two threads, and a 128-token generation limit.
 - GGUF import through Android’s system document picker. The app loads and checks a replacement before exchanging the installed file. If validation fails, the previous model file stays available.
-- No Cloudflare, no cloud inference API, no subscriptions, no internet permission, and no account sync.
+- On-device inference and local storage. The Research setting is off on installation. Once enabled, Android schedules silent, network-constrained checks based on recent chats.
 
 ## Device compatibility
 
@@ -54,7 +54,8 @@ This exercises the same JNI bridge with real weights, including cancelled genera
 - Android architecture, real inference, quality, peak memory, performance and usability on the exact TECNO phone are not yet certified.
 - Voice, images, website editor, online research, login, cloud sync, social agents, automatic updates and native web browsing are not implemented in this Android alpha.
 - Android Lite can export and restore its own versioned JSON chat backups with validated records and explicit confirmation. Its format is separate from OMNIFORGE's website-project ZIP/JSON; automatic cross-platform migration still needs a converter.
-- The app has no internet permission. Download the model through a trusted external channel, then select it using the app's document picker.
+- Background research currently covers selected public reference topics on Wikipedia and recent NASA JPL news. It sends only fixed article titles or the fixed feed request. Saved findings carry a source and check date and appear only in response to relevant questions. Operating-system scheduling can delay checks. Turning Research off clears its cache and stops new checks.
+- Download the model through a trusted external channel, then select it using the app's document picker.
 - Before sharing publicly, validate actual on-device performance, accessibility, install/update data retention, code signing, backups, and license notices.
 
 The original OMNIFORGE web/desktop projects remain preserved. Do not interpret a build passing as proof that the Android AI ran on a 2 GB device.
