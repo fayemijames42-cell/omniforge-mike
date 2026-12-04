@@ -57,3 +57,48 @@ export function exactCheck(reply,expected){
  const clean=s=>String(s).trim().toLowerCase().replace(/[.!?]+$/,'').trim();
  return clean(reply)===clean(expected);
 }
+
+// Interleave independent projects so a correction has to survive competing
+// facts, topic switches, and turns beyond the selector's recent window.
+const projectNames=[
+ 'Amber Atlas','Birch Bridge','Copper Canvas','Dawn Dials','Elm Echo',
+ 'Fern Frames','Granite Grove','Harbor Hues','Indigo Ink','Juniper Journal',
+ 'Kestrel Keys','Linen Lines','Moss Maps','North Notes','Opal Orbit',
+ 'Pine Pages','Quartz Quilt','River Rings','Silver Sketch',
+];
+const colors=['blue','red','green','yellow','purple'];
+const stages=[
+ (name,budget,color)=>['Start a fictional project called '+name+'. Its budget is '+budget+' naira and its marker is '+color+'. Reply with its name only.','Acknowledge the named project.',name],
+ (name,budget)=>['What was the initial budget for '+name+'? Reply with the number only.','Recall an older project budget across competing projects.',String(budget)],
+ (name,budget)=>['Correct the budget for '+name+' to '+(budget+73)+' naira. Reply with the new number only.','Apply a correction to the specified project.',String(budget+73)],
+ (name,budget)=>['What is the current budget for '+name+'? Reply with the number only.','Recall the corrected budget across competing projects.',String(budget+73)],
+ (name,budget)=>['What budget did '+name+' have before its correction? Reply with the number only.','Distinguish the original and corrected budgets.',String(budget)],
+ (name,budget,color)=>['What was the original marker color for '+name+'? Reply with the color only.','Recall a separate attribute after a budget update.',color],
+ (name,budget,color,next)=>['Change only the marker color for '+name+' to '+next+'. Reply with the new color only.','Apply an attribute correction without changing the budget.',next],
+ (name,budget,color,next)=>['What is the current marker color for '+name+'? Reply with the color only.','Retrieve the corrected attribute for the requested project.',next],
+ (name,budget)=>['How much money remains for '+name+' if it spends 10 naira from its current budget? Reply with the number only.','Compute from the corrected budget.',String(budget+63)],
+ (name,budget,color,next)=>['Summarize the current facts for '+name+' in one sentence.','Include '+name+', '+(budget+73)+' naira and '+next+' without inventing details.'],
+];
+const subjects=[
+ ['fractions','Explain why 2/3 and 4/6 represent the same number.','Explain equivalent fractions.'],
+ ['geometry','Explain the difference between area and perimeter.','Distinguish units and quantities.'],
+ ['electricity','Explain the difference between a diode and a field-effect transistor.','Correctly identify a FET as a transistor.'],
+ ['grammar','Explain the difference between a noun and a verb using one example of each.','Supply distinct and accurate examples.'],
+ ['science','Explain how evaporation and condensation differ.','Explain the direction of each phase change.'],
+];
+const extended=Array.from({length:5},(_,round)=>stages.flatMap((stage,stageIndex)=>
+ projectNames.map((base,index)=>{
+  const name=base+' '+(round+1);
+  const budget=100+round*200+index*7;
+  if(stageIndex===4&&index===0){
+   // The topic switch occupies its own turn. The project recall check is
+   // retained in the next round of stage ordering for other projects.
+   const [subject,question,rubric]=subjects[round];
+   return ['Switch topic to '+subject+'. '+question,rubric];
+  }
+  return stage(name,budget,colors[(round+index)%colors.length],colors[(round+index+1)%colors.length]);
+ }))).flat();
+
+export const extendedCases=[...cases,...extended.map(([message,rubric,expected],i)=>({
+ id:cases.length+i+1,message,rubric,...(expected!==undefined?{expected}:{}),
+}))];

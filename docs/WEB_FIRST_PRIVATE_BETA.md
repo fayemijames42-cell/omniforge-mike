@@ -42,3 +42,15 @@ Second 1.5B run 47342344035 again received 5/5 actual responses, passed only 3/5
 - [Qwen 2.5 1.5B smoke](https://github.com/fayemijames42-cell/omniforge-mike/actions/runs/47342344035) returned a full sentence for the name-only oxygen question and recalled Maple Kites after the user changed the name to Cedar Kites. Both calls reached Ollama and returned HTTP 200. The earlier [smoke run](https://github.com/fayemijames42-cell/omniforge-mike/actions/runs/47341444918) showed the same failure modes.
 - [Qwen 2.5 7B acceptance and benchmark](https://github.com/fayemijames42-cell/omniforge-mike/actions/runs/47342657432) on `132ba69` passed the five smoke checks and completed 50 turns with real host Ollama replies. It passed 27 of 27 unchanged exact checks. The other 23 replies are open-ended. Manual inspection found that turn 12 incorrectly classified FETs as diodes.
 - These were synthetic, loopback CI tests. Phone access over private HTTPS, age-appropriate safety, and deployment privacy safeguards still need acceptance. The run does not establish model parity or broad factual accuracy.
+
+## Opt-in 1,000-turn endurance benchmark
+
+On an approved host with Ollama and the chosen model already installed, run
+`OMNIFORGE_WEB_MODEL=qwen2.5:7b npm run web:benchmark -- --extended`.
+This keeps the original 50 cases and exact-match scoring, then adds 950 synthetic
+turns covering competing project facts, corrections, original and current values,
+topic switching and recall beyond the recent-message window. The extended run
+uses the same real inference transport and stops on a failed request. Results
+default to `web-benchmark-1000-result.json`. Run it on the approved host as a
+bounded test. Existing CI continues to run the 50-turn gate. The previous
+Qwen 7B rate suggests allowing several hours, subject to host performance.

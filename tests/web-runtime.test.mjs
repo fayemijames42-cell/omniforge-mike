@@ -162,3 +162,14 @@ test('disconnect during public reference lookup prevents hosted inference',async
   await new Promise(resolve=>server.close(resolve));
  }
 });
+
+test('extended benchmark has 1,000 unique prompts and preserves the baseline scoring',async()=>{
+ const {cases,extendedCases,exactCheck}=await import('../tools/web-benchmark-cases.mjs');
+ assert.equal(extendedCases.length,1000);
+ assert.deepEqual(extendedCases.slice(0,50),cases);
+ assert.equal(new Set(extendedCases.map(turn=>turn.message)).size,1000);
+ assert.deepEqual(extendedCases.map(turn=>turn.id),Array.from({length:1000},(_,i)=>i+1));
+ const recall=extendedCases.find(turn=>turn.message==='What is the current budget for Amber Atlas 1? Reply with the number only.');
+ assert.equal(recall.expected,'173');
+ assert.equal(exactCheck('100',recall.expected),false);
+});

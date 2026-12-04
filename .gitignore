@@ -22,3 +22,5 @@ desktop/offline-models/**
 # Local real-model benchmark results
 web-benchmark-result.json
 web-host-smoke-result.json
+
+/web-benchmark-1000-result.json
