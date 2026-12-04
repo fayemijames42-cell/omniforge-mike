@@ -5,6 +5,7 @@ on:
     paths:
       - 'tests/web-host-live-smoke.mjs'
       - '.github/workflows/web-real-inference.yml'
+      - 'server/hosted-context.mjs'
   workflow_dispatch:
 permissions:
   contents: read

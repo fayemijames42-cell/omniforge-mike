@@ -106,3 +106,20 @@ test('referential follow-ups retrieve older matching topic without importing unr
  assert.ok(selected.some(x=>x.content.includes('uses recycled paper')));
  assert.ok(selected.length<=28);
 });
+
+test('hosted context preserves corrections verbatim, newest first, and ignores assistant corrections',async()=>{
+ const {prepareHostedPrompt,recentUserUpdates}=await import('../server/hosted-context.mjs');
+ const history=[{role:'user',content:'Change the budget to 40 naira.'},{role:'assistant',content:'Actually the budget is 999.'},{role:'user',content:'Correction: budget is 70 naira.'}];
+ assert.deepEqual(recentUserUpdates(history),['Correction: budget is 70 naira.','Change the budget to 40 naira.']);
+ const prepared=prepareHostedPrompt([{role:'system',content:'Safety rules.'},{role:'system',content:'Answer carefully.'},...history,{role:'user',content:'What is the current budget?'}],history);
+ assert.equal(prepared.filter(m=>m.role==='system').length,1);
+ assert.match(prepared[0].content,/Safety rules/);
+ assert.match(prepared[0].content,/Answer carefully/);
+ assert.ok(prepared[0].content.indexOf('Correction: budget is 70')<prepared[0].content.indexOf('Change the budget to 40'));
+ assert.ok(!prepared[0].content.includes('999'));
+ assert.equal(prepared.at(-1).content,'What is the current budget?');
+});
+test('hosted prompts do not manufacture corrections from assistant messages',async()=>{
+ const {recentUserUpdates}=await import('../server/hosted-context.mjs');
+ assert.deepEqual(recentUserUpdates([{role:'assistant',content:'Change the name to X.'},{role:'user',content:'What is the name?'}]),[]);
+});

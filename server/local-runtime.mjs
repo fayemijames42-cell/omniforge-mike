@@ -5,6 +5,7 @@ import { resolve, extname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { answerWithReasoning, calculateArithmetic } from './local-reasoner.mjs';
 import {createHostedResearch} from './hosted-research.mjs';
+import {prepareHostedPrompt} from './hosted-context.mjs';
 
 const MIME = { '.html':'text/html; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.css':'text/css; charset=utf-8', '.json':'application/json; charset=utf-8', '.xml':'application/xml; charset=utf-8', '.svg':'image/svg+xml', '.png':'image/png', '.jpg':'image/jpeg', '.webp':'image/webp' };
 const DEFAULT_MODEL = 'qwen2.5:0.5b';
@@ -95,7 +96,8 @@ export function createLocalHandler({publicDir=resolve('public'),model=process.en
         const infer=async(prompt,{timeout,num_predict,temperature})=>{
           const modern=model.startsWith('qwen3.5:');
           const large=modern&&/:(?:9b|27b)$/.test(model);
-          const result=await ollama('/api/chat',{model,messages:prompt,stream:false,...(modern?{think:false}:{}),options:{num_ctx:hosted?webContext:large?8192:4096,temperature,num_predict:large?Math.max(num_predict,2400):num_predict}},modern?Math.max(timeout,100000):timeout,hosted?disconnect.signal:undefined);
+          const prepared=hosted?prepareHostedPrompt(prompt,input.history):prompt;
+          const result=await ollama('/api/chat',{model,messages:prepared,stream:false,...(modern?{think:false}:{}),options:{num_ctx:hosted?webContext:large?8192:4096,temperature:hosted?Math.min(temperature,0.15):temperature,num_predict:large?Math.max(num_predict,2400):num_predict}},modern?Math.max(timeout,100000):timeout,hosted?disconnect.signal:undefined);
           return typeof result?.message?.content==='string'?result.message.content:'';
         };
         let outcome;
