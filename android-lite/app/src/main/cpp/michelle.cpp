@@ -1,5 +1,4 @@
 #include <jni.h>
-#include <android/log.h>
 #include <atomic>
 #include <mutex>
 #include <string>
@@ -21,13 +20,22 @@ void throwJava(JNIEnv* env, const std::string& message) {
     jclass cls=env->FindClass("java/lang/IllegalStateException");
     if(cls) env->ThrowNew(cls,message.c_str());
 }
-std::string stringFromJni(JNIEnv* env,jstring arg) {
-    if(!arg)return "";
-    const char* ptr=env->GetStringUTFChars(arg,nullptr);
-    if(!ptr)return "";
-    std::string result(ptr);
-    env->ReleaseStringUTFChars(arg,ptr);
+// llama.cpp uses UTF-8. JNI's *StringUTF functions use modified UTF-8.
+std::string fromUtf8(JNIEnv* env,jbyteArray bytes) {
+    if(!bytes)return "";
+    const jsize length=env->GetArrayLength(bytes);
+    std::string result(length,'\0');
+    if(length>0) env->GetByteArrayRegion(bytes,0,length,reinterpret_cast<jbyte*>(result.data()));
     return result;
+}
+jbyteArray toUtf8(JNIEnv* env,const std::string& text) {
+    const auto length=static_cast<jsize>(text.size());
+    jbyteArray bytes=env->NewByteArray(length);
+    if(bytes&&length>0) env->SetByteArrayRegion(bytes,0,length,reinterpret_cast<const jbyte*>(text.data()));
+    return bytes;
+}
+bool abortGeneration(void*) {
+    return cancelled.load();
 }
 bool queueTokens(llama_batch_ext* batch,const llama_token* ids,int count,int position,bool logits){
     llama_batch_ext_clear(batch);
@@ -46,8 +54,9 @@ void release(){
 }
 }
 extern "C" JNIEXPORT jboolean JNICALL
-Java_inc_aden_omniforge_ModelBridge_nativeLoad(JNIEnv* env,jclass,jstring file){
-    const std::string path=stringFromJni(env,file);
+Java_inc_aden_omniforge_ModelBridge_nativeLoadUtf8(JNIEnv* env,jclass,jbyteArray file){
+    const std::string path=fromUtf8(env,file);
+    if(env->ExceptionCheck())return JNI_FALSE;
     if(path.empty()){throwJava(env,"Choose a model first.");return JNI_FALSE;}
     std::lock_guard<std::mutex> lock(gate);
     cancelled.store(true);
@@ -69,16 +78,17 @@ Java_inc_aden_omniforge_ModelBridge_nativeLoad(JNIEnv* env,jclass,jstring file){
        throwJava(env,"The model needs more free memory than is currently available.");
        return JNI_FALSE;
     }
-    cancelled.store(false);
+    llama_set_abort_callback(context,abortGeneration,nullptr);
     return JNI_TRUE;
 }
-extern "C" JNIEXPORT jstring JNICALL
-Java_inc_aden_omniforge_ModelBridge_nativeReply(JNIEnv* env,jclass,jstring request,jint maxOutput){
-    const std::string prompt=stringFromJni(env,request);
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_inc_aden_omniforge_ModelBridge_nativeReplyUtf8(JNIEnv* env,jclass,jbyteArray request,jint maxOutput){
+    const std::string prompt=fromUtf8(env,request);
+    if(env->ExceptionCheck())return nullptr;
     if(prompt.empty()){throwJava(env,"Write a message first.");return nullptr;}
     std::lock_guard<std::mutex> lock(gate);
     if(!context||!loadedModel){throwJava(env,"A local model is not loaded.");return nullptr;}
-    cancelled.store(false);
+    if(cancelled.load())return nullptr;
     llama_memory_clear(llama_get_memory(context),true);
     const llama_vocab* vocab=llama_model_get_vocab(loadedModel);
     const int needed=llama_tokenize(vocab,prompt.c_str(),prompt.size(),nullptr,0,true,true);
@@ -118,10 +128,13 @@ Java_inc_aden_omniforge_ModelBridge_nativeReply(JNIEnv* env,jclass,jstring reque
     }
     llama_sampler_free(sampler);
     llama_batch_ext_free(batch);
+    if(cancelled.load())return nullptr;
     if(failed){throwJava(env,"Local inference failed. Try a shorter message or restart MICHELLE.");return nullptr;}
-    if(cancelled.load())return env->NewStringUTF("[Generation stopped]");
-    if(output.empty())return env->NewStringUTF("[The local model produced no text]");
-    return env->NewStringUTF(output.c_str());
+    return toUtf8(env,output);
+}
+extern "C" JNIEXPORT void JNICALL
+Java_inc_aden_omniforge_ModelBridge_nativePrepareReply(JNIEnv*,jclass){
+    cancelled.store(false);
 }
 extern "C" JNIEXPORT void JNICALL
 Java_inc_aden_omniforge_ModelBridge_nativeStop(JNIEnv*,jclass){
