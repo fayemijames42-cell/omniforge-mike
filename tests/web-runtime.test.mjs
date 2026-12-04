@@ -123,3 +123,42 @@ test('hosted prompts do not manufacture corrections from assistant messages',asy
  const {recentUserUpdates}=await import('../server/hosted-context.mjs');
  assert.deepEqual(recentUserUpdates([{role:'assistant',content:'Change the name to X.'},{role:'user',content:'What is the name?'}]),[]);
 });
+
+test('disconnect during public reference lookup prevents hosted inference',async()=>{
+ const started=Promise.withResolvers();
+ const release=Promise.withResolvers();
+ let inferenceCalls=0;
+ const server=createServer(createWebHandler({origin,password,model,researchEnabled:true,
+  researchFetch:async()=>{
+   started.resolve();
+   await release.promise;
+   return Response.json({query:{pages:[]}});
+  },
+  ollamaFetch:async()=>{
+   inferenceCalls++;
+   return Response.json({message:{content:'Unexpected inference'}});
+  },
+ }));
+ const closed=Promise.withResolvers();
+ server.on('request',(_req,res)=>res.once('close',closed.resolve));
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const controller=new AbortController();
+ const response=fetch('http://127.0.0.1:'+server.address().port+'/api/chat',{
+  method:'POST',headers:{authorization:auth,origin,'content-type':'application/json'},
+  body:JSON.stringify({message:'What is a transistor?'}),signal:controller.signal,
+ });
+ const aborted=assert.rejects(response,{name:'AbortError'});
+ try{
+  await started.promise;
+  controller.abort();
+  await aborted;
+  await closed.promise;
+  release.resolve();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(inferenceCalls,0);
+ }finally{
+  controller.abort();
+  release.resolve();
+  await new Promise(resolve=>server.close(resolve));
+ }
+});
