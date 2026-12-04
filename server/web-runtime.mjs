@@ -10,7 +10,7 @@ const deny=(res,status,code,message,headers={})=>{
  res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff',...headers});
  res.end(JSON.stringify({code,error:message}));
 };
-export function createWebHandler({origin,password,model,publicDir,context=16384,ollamaFetch}={}){
+export function createWebHandler({origin,password,model,publicDir,context=16384,ollamaFetch,researchEnabled=false,researchFetch}={}){
  let canonical;
  try{canonical=new URL(origin);}catch{throw Error('Set an explicit HTTPS origin.');}
  if(canonical.protocol!=='https:'||canonical.origin!==origin||canonical.username||canonical.password)throw Error('Use an exact HTTPS origin without a path.');
@@ -18,7 +18,7 @@ export function createWebHandler({origin,password,model,publicDir,context=16384,
  if(typeof model!=='string'||!model.trim()||model.length>100)throw Error('Set the approved model installed on the host.');
  if(!Number.isInteger(context)||context<4096||context>32768)throw Error('Context must be 4096–32768.');
  const expected=digest('Basic '+Buffer.from('michelle:'+password).toString('base64'));
- const handler=createLocalHandler({publicDir,model,webOrigin:origin,webContext:context,...(ollamaFetch?{ollamaFetch}:{})});
+ const handler=createLocalHandler({publicDir,model,webOrigin:origin,webContext:context,webResearch:researchEnabled,...(researchFetch?{researchFetch}:{}),...(ollamaFetch?{ollamaFetch}:{})});
  let active=0,started=0,windowStart=0;
  return async(req,res)=>{
   // Only the reverse proxy should reach loopback. Require authentication for
@@ -42,7 +42,7 @@ export function createWebHandler({origin,password,model,publicDir,context=16384,
  };
 }
 export function startWebServer(){
- const handler=createWebHandler({origin:process.env.OMNIFORGE_WEB_ORIGIN,password:process.env.OMNIFORGE_WEB_PASSWORD,model:process.env.OMNIFORGE_WEB_MODEL,context:Number(process.env.OMNIFORGE_WEB_CONTEXT||16384)});
+ const handler=createWebHandler({origin:process.env.OMNIFORGE_WEB_ORIGIN,password:process.env.OMNIFORGE_WEB_PASSWORD,model:process.env.OMNIFORGE_WEB_MODEL,context:Number(process.env.OMNIFORGE_WEB_CONTEXT||16384),researchEnabled:process.env.OMNIFORGE_WEB_RESEARCH==='1'});
  const port=Number(process.env.OMNIFORGE_PORT||4321);
  const server=createServer(handler);
  server.requestTimeout=30000;

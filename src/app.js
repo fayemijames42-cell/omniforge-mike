@@ -207,7 +207,7 @@ for(const url of imagePreviewURLs)URL.revokeObjectURL(url);imagePreviewURLs.clea
  for(const m of messages){
  const node=document.createElement('article'),assistant=m.role==='assistant';
  node.className='message '+(assistant?'assistant':'user');
- const generated=['WORKERS AI','LIVE AI','ON-DEVICE AI'].includes(m.engine);
+ const generated=['WORKERS AI','LIVE AI','ON-DEVICE AI','HOSTED AI'].includes(m.engine);
  const reference=['SAVED REFERENCE · NO AI','WIKIPEDIA RETRIEVAL · NO AI'].includes(m.engine);
  const detailsOnly=reference||generated;
  const copying=assistant?`<button class="copy-message" type="button" data-copy-id="${E(m.id||'')}" aria-label="Copy reply">Copy</button><button class="note-from-reply" type="button" data-save-note="${E(m.id||'')}" aria-label="Save reply as a note">Save note</button>${generated&&!/<html|<!doctype/i.test(m.text)?`<button class="note-from-reply" type="button" data-memory-id="${E(m.id||'')}" aria-label="Save reply as knowledge">Remember</button>`:''}`:'';
@@ -250,7 +250,7 @@ for(const url of imagePreviewURLs)URL.revokeObjectURL(url);imagePreviewURLs.clea
   if(m.uncitedSources){const note=document.createElement('p');note.textContent='Sources were retrieved but not cited in the answer. Check the linked references for claims that require verification.';details.append(note)}
   node.append(details);
  }
- const vector=m.role==='assistant'&&['WORKERS AI','LIVE AI','ON-DEVICE AI'].includes(m.engine)?(m.svgMarkup?{svg:window.OMNI_VECTOR?.sanitize(m.svgMarkup),explanation:m.svgSummary||''}:m.text?.includes('<svg')?window.OMNI_VECTOR?.convertResponse(m.text):null):null;if(vector?.svg){const figure=document.createElement('figure');figure.className='vector-artifact';const caption=document.createElement('figcaption');caption.textContent='Vector illustration (SVG) · created from AI-generated code, not a raster image model';const img=document.createElement('img');img.src=window.OMNI_VECTOR.dataURI(vector.svg);img.alt='Generated vector illustration';img.loading='lazy';const button=document.createElement('button');button.type='button';button.textContent='↓ Save SVG';button.dataset.downloadSvg=m.id;figure.append(caption,img,button);node.querySelector('.body').textContent=vector.explanation||'MICHELLE created a vector illustration. This is an SVG drawing, not photorealistic image generation.';node.append(figure);
+ const vector=m.role==='assistant'&&['WORKERS AI','LIVE AI','ON-DEVICE AI','HOSTED AI'].includes(m.engine)?(m.svgMarkup?{svg:window.OMNI_VECTOR?.sanitize(m.svgMarkup),explanation:m.svgSummary||''}:m.text?.includes('<svg')?window.OMNI_VECTOR?.convertResponse(m.text):null):null;if(vector?.svg){const figure=document.createElement('figure');figure.className='vector-artifact';const caption=document.createElement('figcaption');caption.textContent='Vector illustration (SVG) · created from AI-generated code, not a raster image model';const img=document.createElement('img');img.src=window.OMNI_VECTOR.dataURI(vector.svg);img.alt='Generated vector illustration';img.loading='lazy';const button=document.createElement('button');button.type='button';button.textContent='↓ Save SVG';button.dataset.downloadSvg=m.id;figure.append(caption,img,button);node.querySelector('.body').textContent=vector.explanation||'MICHELLE created a vector illustration. This is an SVG drawing, not photorealistic image generation.';node.append(figure);
  const upgrade=document.createElement('button');upgrade.type='button';upgrade.className='image-upgrade';upgrade.dataset.upgradeImage=m.id;upgrade.textContent='Create real AI image instead';node.append(upgrade);
  }if(m.imageId&&m.role==='assistant'){
  const figure=document.createElement('figure');figure.className='real-image-artifact';
@@ -450,17 +450,17 @@ async function localReply(text,route,body,engine,{existing=false,data,retrieval}
  draft.messages.push(reply);aiState=['SAVED REFERENCE · NO AI','WIKIPEDIA RETRIEVAL · NO AI'].includes(engine)?'MICHELLE REPLIED':engine;
  await saveConversation(draft);clearSubmittedPrompt(text);await refreshList();await showAll();
 }
-async function localAnswer(text){
+async function localAnswer(text,{waitForRefresh=true}={}){
  if(!K)return null;
  const data=await K.answer(text).catch(()=>null);
- if(data?.found||!data)return data;
+ if(data?.found||!data||!waitForRefresh)return data;
  // If a refresh is already in progress, let it finish without starting a
  // network request for this question. The latest saved copy is still usable.
  await K.pendingRefresh();
  return K.answer(text).catch(()=>data);
 }
-async function respondOffline(text,{query=text,existing=false,reason='',onlyIfFound=false,details=''}={}){
- const data=await localAnswer(query);
+async function respondOffline(text,{query=text,existing=false,reason='',onlyIfFound=false,details='',waitForRefresh=true}={}){
+ const data=await localAnswer(query,{waitForRefresh});
  if(onlyIfFound&&!data?.found)return false;
  const caption=data?.kind==='comparison'?'\n\nSources: '+data.records.map(record=>record.source).join(' and '):
   data?.found?'\n\nSaved topic: '+data.question+'\nSource: '+data.source:'';
@@ -636,7 +636,7 @@ async function send(text){
   if(!cancelled){
    rememberProviderDelay('chat',e);
    if(canRetrieve&&(e?.status===429||e?.status>=500||e?.code==='REQUEST_TIMEOUT'||e?.name==='TypeError')){
-    if(await respondOffline(text,{existing:true,reason:document.querySelector('meta[name="omniforge-hosted-runtime"]')?'The host model is unavailable. Showing saved information.':isLocalRuntime?'The on-device model is unavailable. Showing saved information.':'Cloud AI is unavailable. Showing saved information.',onlyIfFound:true,details:providerFailureDetails(e)}))return;
+    if(await respondOffline(text,{existing:true,reason:document.querySelector('meta[name="omniforge-hosted-runtime"]')?'The host model is unavailable. Showing saved information.':isLocalRuntime?'The on-device model is unavailable. Showing saved information.':'Cloud AI is unavailable. Showing saved information.',onlyIfFound:true,waitForRefresh:false,details:'\n\nAI request: '+message+providerFailureDetails(e)}))return;
     message+='\n\nFor another public topic, try a focused question. Your saved projects and local tools are available.';
    }
   }

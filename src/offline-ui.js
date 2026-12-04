@@ -2,6 +2,7 @@
 (function(root){'use strict';
 const K=root.OMNI_KNOWLEDGE,$=s=>document.querySelector(s),KEY='omniforge-local-mode';
 const LOCAL_RUNTIME=!!document.querySelector('meta[name="omniforge-local-runtime"][content="true"]');
+const HOSTED_RUNTIME=!!document.querySelector('meta[name="omniforge-hosted-runtime"]');
 let active=false;
 try{active=localStorage.getItem(KEY)==='true'}catch{}
 function isOffline(){return active}
@@ -16,7 +17,7 @@ function renderMode(){
  button.textContent=active?'◈ This device only':'◈ Auto';
  button.classList.toggle('local-active',active);
  button.setAttribute('aria-pressed',String(active));
- button.title=active?'Use saved references and local tools. Tap for Auto.':(LOCAL_RUNTIME?'Use the on-device model and saved references. Tap for saved references only.':'MICHELLE chooses saved knowledge, public lookup or AI. Tap to use this device only.');
+ button.title=active?'Use saved references and local tools. Tap for Auto.':(HOSTED_RUNTIME?'Use the private host model and saved references. Tap for saved references only.':LOCAL_RUNTIME?'Use the on-device model and saved references. Tap for saved references only.':'MICHELLE chooses saved knowledge, public lookup or AI. Tap to use this device only.');
  const status=document.querySelector('.status span');
  if(status)status.textContent=active?'DEVICE ONLY':'READY';
  const hint=$('#composerHint');
@@ -65,14 +66,15 @@ async function saveReply(event){
   const index=msgs.findIndex(m=>m.id===button.dataset.memoryId);
   if(index<0)throw Error('Reply not available.');
   const assistant=msgs[index],question=msgs.slice(0,index).reverse().find(m=>m.role==='user');
-  if(!question||!['WORKERS AI','LIVE AI','ON-DEVICE AI'].includes(assistant.engine))throw Error('No eligible question/answer pair.');
+  if(!question||!['WORKERS AI','LIVE AI','ON-DEVICE AI','HOSTED AI'].includes(assistant.engine))throw Error('No eligible question/answer pair.');
   if(assistant.text.length>6000||/<html|<!doctype/i.test(assistant.text))throw Error('Use short plain-text answers only.');
   await K.addRecord({question:question.text,answer:assistant.text,source:'User-saved MICHELLE reply (not verified)',kind:'saved-ai'});
   await updateStatus();toast('Remembered on this device. AI answers should be checked for accuracy.');
  }catch(e){toast('Could not save memory: '+e.message)}
 }
 function bind(){
- try{void navigator.serviceWorker?.register('/sw.js',{updateViaCache:'none'}).catch(()=>{})}catch{}
+ // Private hosted pages should not be cached by an offline service worker.
+ if(!HOSTED_RUNTIME){try{void navigator.serviceWorker?.register('/sw.js',{updateViaCache:'none'}).catch(()=>{})}catch{}}
  if(!K){
   $('#modeToggle').disabled=true;
   $('#memoryStatus').textContent='Local reference tools could not load. Reload to try again.';

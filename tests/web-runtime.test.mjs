@@ -54,3 +54,37 @@ test('web history retains relevant older turns, latest correction, excludes erro
  assert.ok(!out.some(m=>/Network error|Untrusted role/.test(m.content)));
  assert.ok(out.length<=28);
 });
+
+test('opt-in hosted research sends fixed public topic only, uses cache, and avoids private queries',async()=>{
+ const {createHostedResearch}=await import('../server/hosted-research.mjs');
+ let calls=0,clock=Date.UTC(2026,11,4);
+ const research=createHostedResearch({now:()=>clock,fetcher:async(url)=>{
+  calls++;
+  const parsed=new URL(url);
+  assert.equal(parsed.hostname,'en.wikipedia.org');
+  assert.equal(parsed.searchParams.get('gsrsearch'),'Transistor');
+  return Response.json({query:{pages:[{title:'Transistor',lastrevid:123,extract:'A transistor is a semiconductor device used to amplify or switch electrical signals and power.'}]}});
+ }});
+ assert.equal(await research({message:'What is my private transistor project?'}),null);
+ assert.equal(await research({message:'What is a transistor?',sources:[{content:'private note'}]}),null);
+ const first=await research({message:'What is a transistor?'});
+ assert.equal(first.sources[0].title,'Transistor');
+ const next=await research({message:'How does it work?',history:[{role:'user',content:'What is a transistor?'}]});
+ assert.deepEqual(first,next);assert.equal(calls,1);
+ clock+=24*60*60*1000+1;
+ assert.equal((await research({message:'Explain transistor'})).sources.length,1);assert.equal(calls,2);
+});
+test('hosted evidence enters the real request format and is never labeled fact-checked',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'omni-web-research-'));
+ const server=createServer(createWebHandler({origin,password,model,publicDir:dir,researchEnabled:true,researchFetch:async()=>Response.json({query:{pages:[{title:'Diode',lastrevid:456,extract:'A diode is a two-terminal electronic component that conducts current primarily in one direction.'}]}}),ollamaFetch:async(url,options)=>{
+  const p=JSON.parse(options.body);
+  assert.ok(p.messages.some(m=>m.content.includes('Public reference excerpts')&&m.content.includes('Diode')));
+  return Response.json({message:{content:'A diode primarily conducts in one direction [1].'}});
+ }}));
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));
+ try{
+  const res=await fetch('http://127.0.0.1:'+server.address().port+'/api/chat',{method:'POST',headers:{authorization:auth,origin,'content-type':'application/json'},body:JSON.stringify({message:'What is a diode?'})});
+  assert.equal(res.status,200);
+  const data=await res.json();assert.equal(data.sources[0].title,'Diode');assert.equal(data.reasoning.factChecked,false);assert.equal(data.quality.sourceUse.uncited,false);
+ }finally{await new Promise(r=>server.close(r));await rm(dir,{recursive:true,force:true});}
+});

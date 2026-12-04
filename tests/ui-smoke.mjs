@@ -125,13 +125,17 @@ async function verifyRequestRecovery(){
    const original=window.setTimeout;
    window.setTimeout=(fn,ms,...args)=>original(fn,ms===110000?80:ms,...args);
    const fetcher=window.fetch;
-   window.fetch=(url,options)=>url==='/api/chat'&&window.fixtureStall?new Promise(()=>{}):fetcher(url,options);
+   window.fetch=(url,options)=>{
+    if(url==='/api/chat'&&window.fixtureStall){window.fixtureStallObserved=true;return new Promise(()=>{});}
+    return fetcher(url,options);
+   };
   });
   await mobile.goto(address);
   await mobile.locator('#startupStatus').waitFor({state:'hidden'});
   await mobile.evaluate(()=>{window.fixtureStall=true});
-  await mobile.locator('#prompt').fill('Synthetic stalled request.');
+  await mobile.locator('#prompt').fill('Write code for a synthetic stalled request.');
   await mobile.locator('#sendBtn').click();
+  await mobile.waitForFunction(()=>window.fixtureStallObserved===true);
   await mobile.locator('#chatStream').getByText(/request timed out/i).waitFor();
   assert.equal(await mobile.locator('#sendBtn').isEnabled(),true);
   await mobile.evaluate(()=>{window.fixtureStall=false});
